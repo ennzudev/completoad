@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/ennzudev/completoad"
+publish = false
+
+[workspace.dependencies]
+completoad-core = { path = "crates/core" }
+fluent-bundle = "0.16"
+fluent-syntax = "0.12"
+# GPUI is pinned to a commit because the published version, 0.3.0, uses 3.8% of a CPU core when
+# idle and this commit uses 1.2%. Measure again before moving it, and move both together.
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "8033604e6b36262fd4548998ff5d0091d824ff37" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "8033604e6b36262fd4548998ff5d0091d824ff37" }
+sys-locale = "0.3"
+windows = "0.62"
