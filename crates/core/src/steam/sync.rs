@@ -1,18 +1,29 @@
 //! Brings the games of an account to the library. It can stop at any moment and continue later.
 
-use crate::library::{self, Library, Store, Timestamp};
+use crate::library::{self, Game, Library, ListedGame, Store, Timestamp};
 
 use super::{Error, Steam};
 
 /// How far a sync is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Progress {
-    /// The name of the game it is asking about.
-    pub game: String,
-    /// How many it has finished with since it started or continued.
+    /// How many games it does not need to ask about anymore, now or before it was continued.
     pub done: u32,
-    /// How many it had left when it started or continued.
+    /// How many games the store listed.
     pub total: u32,
+    /// The game that it just finished with. `None` before the first one.
+    pub finished: Option<Finished>,
+}
+
+/// How a sync left a game.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Finished {
+    /// The library has it, and this is how it is there.
+    Saved(Game),
+    /// Its achievements arrived incomplete, so it stayed as it was.
+    Incomplete(ListedGame),
+    /// It is a program without achievements, which does not enter the library.
+    LeftOut,
 }
 
 impl Steam<'_> {
@@ -25,7 +36,7 @@ impl Steam<'_> {
     }
 
     /// Saves the games that are left, one by one. If it fails, the ones that it did not reach are
-    /// still left.
+    /// still left. It says how far it is at the beginning and after each game.
     pub fn resume_sync(
         &self,
         library: &mut Library,
@@ -36,25 +47,33 @@ impl Steam<'_> {
         let Some(account) = state.account else {
             return Ok(());
         };
-        let mut done = 0;
+        let mut progress = Progress {
+            done: state.total.saturating_sub(state.left),
+            total: state.total,
+            finished: None,
+        };
+        on_progress(progress.clone());
         while let Some(game) = library.next_to_sync(Store::Steam)? {
-            on_progress(Progress {
-                game: game.name.clone(),
-                done,
-                total: state.left,
-            });
             let saved = match self.achievements(&account, &game.store_id)? {
                 Some(all) => library.finish_game(Store::Steam, &game, &all, now),
                 None => Err(library::Error::AchievementsMissing),
             };
-            match saved {
+            let finished = match saved {
                 // A game does not lose all of its achievements, so this is not its complete list.
                 Err(library::Error::AchievementsMissing) => {
                     library.leave_incomplete(Store::Steam, &game.store_id)?;
+                    Finished::Incomplete(game)
                 }
-                saved => saved?,
-            }
-            done += 1;
+                saved => {
+                    saved?;
+                    library
+                        .game(Store::Steam, &game.store_id)?
+                        .map_or(Finished::LeftOut, Finished::Saved)
+                }
+            };
+            progress.done += 1;
+            progress.finished = Some(finished);
+            on_progress(progress.clone());
         }
         Ok(())
     }

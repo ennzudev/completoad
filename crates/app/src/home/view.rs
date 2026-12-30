@@ -242,17 +242,9 @@ impl Home {
                     .bg(colors.progress),
             );
         // It keeps its place while the list of games arrives.
-        let current =
-            div()
-                .h(px(22.))
-                .flex()
-                .gap(px(16.))
-                .when_some(progress, |current, progress| {
-                    let game = Text::new("game".into(), progress.game.clone().into());
-                    current
-                        .child(div().flex_1().min_w_0().truncate().child(game))
-                        .child(div().flex_none().child(accessible(label)))
-                });
+        let current = div()
+            .h(px(22.))
+            .children(progress.is_some().then(|| accessible(label)));
         let pause = importing.pause.as_ref().map(|pause| {
             let text = TextId::ImportPause {
                 seconds: pause.seconds,

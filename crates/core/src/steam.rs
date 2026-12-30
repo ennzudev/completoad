@@ -18,13 +18,13 @@ use serde::{
     Deserialize,
     de::{DeserializeOwned, IgnoredAny},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::library::{self, Achievement, Library, ListedGame, Progress as State, Store, Timestamp};
 
 pub use identity::{Key, Profile};
 pub use language::{STEAM_LANGUAGES, steam_language};
-pub use sync::Progress;
+pub use sync::{Finished, Progress};
 pub use transport::{Failure, Http, Request, Response, Transport};
 
 /// How long each pause lasts when Steam asks for one and does not say how long.
@@ -39,8 +39,8 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(120);
 
 const RETRY_AFTER: Duration = Duration::from_secs(5);
 
-/// How many games fit in one call that asks what they are.
-const KINDS_IN_A_CALL: usize = 200;
+/// How many games fit in one call to the page of each one.
+const PAGES_IN_A_CALL: usize = 200;
 
 /// The `type` of a program that is not a game, such as Wallpaper Engine.
 const PROGRAM: u32 = 6;
@@ -230,19 +230,23 @@ impl<'a> Steam<'a> {
             return Err(call.unexpected(&response));
         }
 
-        let programs = self.programs(&owned.games.iter().map(|g| g.appid).collect::<Vec<_>>())?;
-        let games = owned.games.into_iter().map(|game| ListedGame {
-            store_id: game.appid.to_string(),
-            name: game.name.unwrap_or_default(),
-            playtime_minutes: game.playtime_forever,
-            program: programs.contains(&game.appid),
+        let mut pages = self.pages(&owned.games.iter().map(|g| g.appid).collect::<Vec<_>>())?;
+        let games = owned.games.into_iter().map(|game| {
+            let page = pages.remove(&game.appid).unwrap_or_default();
+            ListedGame {
+                store_id: game.appid.to_string(),
+                name: game.name.unwrap_or_default(),
+                cover: page.cover,
+                playtime_minutes: game.playtime_forever,
+                program: page.program,
+            }
         });
         Ok(games.collect())
     }
 
-    /// Which ones are programs. One that Steam no longer sells, or hides, does not say what it is,
-    /// and counts as a game.
-    fn programs(&self, ids: &[u32]) -> Result<HashSet<u32>, Error> {
+    /// What the store page of each game says. One that Steam no longer sells, or hides, does not say
+    /// anything, and counts as a game without a cover.
+    fn pages(&self, ids: &[u32]) -> Result<HashMap<u32, Page>, Error> {
         #[derive(Deserialize)]
         struct Items {
             store_items: Vec<Item>,
@@ -251,26 +255,31 @@ impl<'a> Steam<'a> {
         struct Item {
             appid: Option<u32>,
             r#type: Option<u32>,
+            /// The images are not worth stopping the sync, so anything fits here.
+            #[serde(default)]
+            assets: Value,
         }
 
         let call = Call::public("IStoreBrowseService/GetItems/v1");
-        let mut programs = HashSet::new();
-        for batch in ids.chunks(KINDS_IN_A_CALL) {
+        let mut pages = HashMap::new();
+        for batch in ids.chunks(PAGES_IN_A_CALL) {
             let ids: Vec<_> = batch.iter().map(|id| json!({ "appid": id })).collect();
             let input = json!({
                 "ids": ids,
                 "context": { "language": self.language, "country_code": "US" },
+                "data_request": { "include_assets": true },
             });
             let response = self.send(call, vec![("input_json", input.to_string())])?;
             let Envelope::<Items> { response: items } = call.read(&response)?;
-            let found = items.store_items.into_iter();
-            programs.extend(
-                found
-                    .filter(|item| item.r#type == Some(PROGRAM))
-                    .filter_map(|item| item.appid),
-            );
+            pages.extend(items.store_items.into_iter().filter_map(|item| {
+                let page = Page {
+                    program: item.r#type == Some(PROGRAM),
+                    cover: cover(&item.assets),
+                };
+                Some((item.appid?, page))
+            }));
         }
-        Ok(programs)
+        Ok(pages)
     }
 
     /// Every achievement of a game, or `None` if there is no way to know that they are all there.
@@ -425,6 +434,29 @@ impl<'a> Steam<'a> {
             (self.wait)(Wait::Retry(RETRY_AFTER));
         }
     }
+}
+
+/// What the store page of a game says.
+#[derive(Default)]
+struct Page {
+    program: bool,
+    cover: Option<String>,
+}
+
+/// The path of a cover in the server of images, or `None` if it does not say it as this version
+/// understands.
+fn cover(assets: &Value) -> Option<String> {
+    let text = |name| assets.get(name).and_then(Value::as_str);
+    let (format, file) = (text("asset_url_format")?, text("library_capsule")?);
+    let path = format.replace("${FILENAME}", file);
+    // The path goes in an address and names a file, so it only has what the ones of Steam have.
+    let is_safe = |byte: u8| byte.is_ascii_alphanumeric() || b"/_-.?=&".contains(&byte);
+    let is_good = !file.is_empty()
+        && path != format
+        && path.bytes().all(is_safe)
+        && !path.contains("..")
+        && !path.starts_with('/');
+    is_good.then_some(path)
 }
 
 /// What most answers of Steam are inside of.

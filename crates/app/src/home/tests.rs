@@ -258,6 +258,7 @@ fn listed(count: u32) -> Vec<ListedGame> {
         .map(|id| ListedGame {
             store_id: id.to_string(),
             name: format!("Game {id}"),
+            cover: None,
             playtime_minutes: None,
             program: false,
         })
@@ -435,9 +436,9 @@ fn while_it_checks_the_key_nothing_can_be_changed(cx: &mut TestAppContext) {
 fn while_it_works_it_says_how_far_it_is(cx: &mut TestAppContext) {
     let mut app = App::connected(cx);
     let progress = Progress {
-        game: "Lily Pads".to_owned(),
         done: 1_128,
         total: 8_204,
+        finished: None,
     };
     app.home.update_in(&mut app.cx, |home, window, cx| {
         home.show(Screen::Importing(Importing::default()), window, cx);
@@ -445,7 +446,6 @@ fn while_it_works_it_says_how_far_it_is(cx: &mut TestAppContext) {
     });
     app.sees(&[
         "Bringing in your games",
-        "Lily Pads",
         "1,128 of 8,204",
         "You can close the app. What has arrived is saved, and you can continue with the rest later.",
     ]);
