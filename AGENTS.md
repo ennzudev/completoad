@@ -25,7 +25,7 @@ Rules for anyone, person or agent, writing code in this repository.
 
 ## Performance limits
 
-- Under 150 MB of RAM.
+- Under 150 MB of RAM, measured as the private working set: the number Task Manager shows on Windows.
 - Under 2% of one CPU core when idle.
 - Under 1 second to start.
 - No visible stutter when scrolling.
