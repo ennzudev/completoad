@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A new push to a pull request replaces its previous run. Every commit in main is checked.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain in rust-toolchain.toml
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Check the format
+        run: cargo fmt --check
+
+      - name: Test the core
+        run: cargo test -p completoad-core --locked
+
+      - name: Check that the core does not depend on GPUI
+        shell: bash
+        run: |
+          tree=$(cargo tree -p completoad-core -e all --target all --locked)
+          if grep gpui <<< "$tree"; then
+            echo "::error::completoad-core depends on GPUI"
+            exit 1
+          fi
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # This also opens the app's window.
+      - name: Test everything
+        run: cargo test --workspace --locked
