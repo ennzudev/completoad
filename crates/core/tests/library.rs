@@ -525,7 +525,7 @@ fn saving_again_updates_the_names_and_nothing_else() {
     let renamed = library.save_game(Store::Steam, "10", "Lagoon").unwrap();
     assert_eq!(renamed, game);
     all[0].name = "Another name".to_owned();
-    all[0].description = None;
+    all[0].description = Some("Another text".to_owned());
     save(&mut library, game, &all);
     expected[0].name = "Lagoon".to_owned();
     assert_eq!(library.games().unwrap(), expected);
@@ -746,6 +746,56 @@ fn a_sync_remembers_the_games_it_has_left() {
     assert_eq!(games[0].name, "Game 10");
     assert_eq!(games[0].playtime_minutes, Some(90));
     assert_eq!(games[0].medal, medal_from(DateSource::Store, LAST));
+}
+
+#[test]
+fn what_the_store_does_not_say_is_not_lost() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    let silent = |store_id: &str| ListedGame {
+        name: String::new(),
+        playtime_minutes: None,
+        ..listed(store_id)
+    };
+    let silent_achievement = || Achievement {
+        name: String::new(),
+        description: None,
+        ..unlocked("a", LAST)
+    };
+    start(&mut library, &[listed("10")]);
+    finish(&mut library, &listed("10"), &[unlocked("a", LAST)]);
+    let games = library.games().unwrap();
+
+    // It does not matter whether the game comes from the sync or not.
+    start(&mut library, &[silent("10"), silent("20")]);
+    let next = library.next_to_sync(Store::Steam).unwrap().unwrap();
+    assert_eq!(next.name, "Game 10", "the sync can say which one it is");
+    for game in [silent("10"), next] {
+        finish(&mut library, &game, &[silent_achievement()]);
+        assert_eq!(library.games().unwrap(), games);
+        assert_eq!(
+            library.achievements(games[0].id).unwrap(),
+            [unlocked("a", LAST)]
+        );
+    }
+
+    // Without another name, it is the id.
+    let next = library.next_to_sync(Store::Steam).unwrap().unwrap();
+    assert_eq!((&*next.name, next.playtime_minutes), ("20", None));
+    finish(&mut library, &silent("20"), &[silent_achievement()]);
+    let game = library.games().unwrap().remove(1);
+    assert_eq!((&*game.name, game.playtime_minutes), ("20", None));
+    let saved = library.achievements(game.id).unwrap().remove(0);
+    assert_eq!((&*saved.name, saved.description), ("a", None));
+
+    // What does arrive is saved, even if the rest does not.
+    let only_hours = ListedGame {
+        playtime_minutes: Some(0),
+        ..silent("10")
+    };
+    finish(&mut library, &only_hours, &[silent_achievement()]);
+    let game = library.games().unwrap().remove(0);
+    assert_eq!((&*game.name, game.playtime_minutes), ("Game 10", Some(0)));
 }
 
 #[test]

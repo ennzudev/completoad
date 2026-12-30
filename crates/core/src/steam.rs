@@ -233,7 +233,7 @@ impl<'a> Steam<'a> {
         let programs = self.programs(&owned.games.iter().map(|g| g.appid).collect::<Vec<_>>())?;
         let games = owned.games.into_iter().map(|game| ListedGame {
             store_id: game.appid.to_string(),
-            name: game.name.unwrap_or_else(|| game.appid.to_string()),
+            name: game.name.unwrap_or_default(),
             playtime_minutes: game.playtime_forever,
             program: programs.contains(&game.appid),
         });
@@ -384,10 +384,7 @@ impl<'a> Steam<'a> {
         let achievements = list.achievements.into_iter().map(|listed| {
             Some(Achievement {
                 progress: unlocks.remove(&listed.internal_name)?,
-                name: listed
-                    .localized_name
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| listed.internal_name.clone()),
+                name: listed.localized_name.unwrap_or_default(),
                 description: listed.localized_desc.filter(|text| !text.is_empty()),
                 store_id: listed.internal_name,
             })

@@ -79,10 +79,51 @@ impl FakeSteam {
         game: &'static str,
         answer: impl Fn(usize) -> Option<Answer> + Send + Sync + 'static,
     ) -> Self {
+        let before = self.instead.take();
         self.instead = Some(Box::new(move |asked, about, attempt| {
             (asked == call && about == game)
                 .then(|| answer(attempt))
                 .flatten()
+                .or_else(|| before.as_ref()?(asked, about, attempt))
+        }));
+        self
+    }
+
+    /// Does not say the hours of any game. It sends something else instead of every name and every
+    /// description, or leaves them out.
+    fn without_texts(mut self, instead: Option<Value>) -> Self {
+        let one = |mut one: Value, texts: &[&str]| {
+            for text in texts {
+                if let Some(instead) = &instead {
+                    one[*text] = instead.clone();
+                }
+            }
+            one
+        };
+        let games: Vec<_> = self
+            .games
+            .iter()
+            .map(|game| one(json!({"appid": game.id}), &["name"]))
+            .collect();
+        let owned = json!({"response": {"game_count": games.len(), "games": games}});
+        let lists: BTreeMap<_, _> = self
+            .games
+            .iter()
+            .filter(|game| !game.achievements.is_empty())
+            .map(|game| {
+                let texts = ["localized_name", "localized_desc"];
+                let ids = game.achievements.iter().map(|(id, ..)| id);
+                let all: Vec<_> = ids
+                    .map(|id| one(json!({"internal_name": id}), &texts))
+                    .collect();
+                let list = json!({"response": {"achievements": all}});
+                (game.id.to_string(), list)
+            })
+            .collect();
+        self.instead = Some(Box::new(move |call, about, _| match call {
+            "GetOwnedGames" => Some(Ok(ok(owned.clone()))),
+            "GetGameAchievements" => lists.get(about).map(|list| Ok(ok(list.clone()))),
+            _ => None,
         }));
         self
     }
@@ -423,6 +464,73 @@ fn syncing_again_changes_nothing() {
 
     folder.sync(&FakeSteam::new(three_games())).unwrap();
     assert_eq!(folder.contents(), before);
+}
+
+/// The ways in which a text can be missing.
+fn missing_texts() -> [Option<Value>; 3] {
+    [None, Some(Value::Null), Some(json!(""))]
+}
+
+#[test]
+fn what_steam_does_not_say_stays_as_it_was() {
+    for text in missing_texts() {
+        let folder = Folder::new();
+        folder.sync(&FakeSteam::new(three_games())).unwrap();
+        let before = folder.contents();
+
+        let steam = FakeSteam::new(three_games()).without_texts(text.clone());
+        folder.sync(&steam).unwrap();
+        assert_eq!(folder.contents(), before, "{text:?}");
+        assert_eq!(folder.left(), (0, 0), "{text:?}");
+    }
+}
+
+#[test]
+fn what_steam_does_not_say_stays_as_it_was_if_the_sync_continues_later() {
+    for text in missing_texts() {
+        let folder = Folder::new();
+        folder.sync(&FakeSteam::new(three_games())).unwrap();
+        let before = folder.contents();
+
+        let silent = || FakeSteam::new(three_games()).without_texts(text.clone());
+        let steam = silent().with("GetPlayerAchievements", "20", || too_many(None));
+        let error = folder.sync(&steam).expect_err("the sync stops");
+        assert_eq!(reason(&error), "busy");
+        assert_eq!(folder.left(), (2, 0), "{text:?}");
+
+        // `Folder` opens and closes the library each time.
+        let mut names = Vec::new();
+        folder
+            .run(&silent(), |client, library| {
+                client.resume_sync(library, NOW, &mut |progress| names.push(progress.game))
+            })
+            .unwrap();
+        assert_eq!(names, ["Game 20", "Game 30"], "{text:?}");
+        assert_eq!(folder.contents(), before, "{text:?}");
+        assert_eq!(folder.left(), (0, 0), "{text:?}");
+    }
+}
+
+#[test]
+fn the_id_is_the_name_until_there_is_another() {
+    for text in missing_texts() {
+        let folder = Folder::new();
+        let games = || [game(10, &[("a", true, LAST.0)])];
+        let steam = FakeSteam::new(games()).without_texts(text.clone());
+        folder.sync(&steam).unwrap();
+        let (saved, achievements) = folder.contents().remove(0);
+        assert_eq!((&*saved.name, saved.playtime_minutes), ("10", None));
+        assert_eq!(achievements[0].name, "a", "{text:?}");
+        assert_eq!(achievements[0].description, None, "{text:?}");
+
+        folder.sync(&FakeSteam::new(games())).unwrap();
+        let (saved, achievements) = folder.contents().remove(0);
+        assert_eq!(
+            (&*saved.name, saved.playtime_minutes),
+            ("Game 10", Some(60))
+        );
+        assert_eq!(achievements, [unlocked("a", Some(LAST))], "{text:?}");
+    }
 }
 
 #[test]

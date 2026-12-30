@@ -120,7 +120,9 @@ impl Medal {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Achievement {
     pub store_id: String,
+    /// Empty when the store does not say. The library keeps the one it had, or uses the id.
     pub name: String,
+    /// `None` when the store does not say. The library keeps the one it had.
     pub description: Option<String>,
     pub progress: Progress,
 }
@@ -138,8 +140,9 @@ pub enum Progress {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedGame {
     pub store_id: String,
+    /// Empty when the store does not say. The library keeps the one it had, or uses the id.
     pub name: String,
-    /// `None` when the store does not say.
+    /// `None` when the store does not say. The library keeps the ones it had.
     pub playtime_minutes: Option<u32>,
     /// Whether it is a program and not a game. It only enters the library if it has achievements.
     pub program: bool,
@@ -225,7 +228,8 @@ impl Library {
         Ok(Self { connection })
     }
 
-    /// Adds a game, or changes its name if it is already there.
+    /// Adds a game, or changes its name if it is already there. An empty name changes nothing, and a
+    /// new game takes its id instead.
     pub fn save_game(&mut self, store: Store, store_id: &str, name: &str) -> Result<GameId, Error> {
         Ok(save_game(&self.connection, store, store_id, name)?)
     }
@@ -239,7 +243,8 @@ impl Library {
     /// unlocked. It counts again if it comes back.
     ///
     /// What was known is never lost: an unlocked achievement does not go back to pending, and a
-    /// date is not forgotten. If the game has achievements, an empty list is an error.
+    /// date, a name or a description is not forgotten. If the game has achievements, an empty list
+    /// is an error.
     pub fn save_achievements(
         &mut self,
         game: GameId,
@@ -278,8 +283,13 @@ impl Library {
         transaction.execute("DELETE FROM sync_queue WHERE store = ?1", [store])?;
         for game in listed {
             transaction.execute(
+                // The name is shown while the game arrives, so it is never empty here.
                 "INSERT INTO sync_queue (store, store_id, name, playtime_minutes, program)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                 VALUES (?1, ?2, coalesce(
+                     nullif(?3, ''),
+                     (SELECT name FROM games WHERE store = ?1 AND store_id = ?2),
+                     ?2
+                 ), ?4, ?5)",
                 (
                     store,
                     &game.store_id,
@@ -337,7 +347,7 @@ impl Library {
         if !all.is_empty() || !game.program || has_game(&transaction, store, &game.store_id)? {
             let id = save_game(&transaction, store, &game.store_id, &game.name)?;
             transaction.execute(
-                "UPDATE games SET playtime_minutes = ?2 WHERE id = ?1",
+                "UPDATE games SET playtime_minutes = coalesce(?2, playtime_minutes) WHERE id = ?1",
                 (id.0, game.playtime_minutes),
             )?;
             save_achievements(&transaction, id, all, now)?;
@@ -555,8 +565,8 @@ fn save_game(
     // Not `query_row`: it stops at the first row and ignores an error that comes after it, such as
     // a full disk.
     let id = connection.query_one(
-        "INSERT INTO games (store, store_id, name) VALUES (?1, ?2, ?3)
-         ON CONFLICT (store, store_id) DO UPDATE SET name = excluded.name
+        "INSERT INTO games (store, store_id, name) VALUES (?1, ?2, coalesce(nullif(?3, ''), ?2))
+         ON CONFLICT (store, store_id) DO UPDATE SET name = coalesce(nullif(?3, ''), name)
          RETURNING id",
         (store, store_id, name),
         |row| row.get(0),
@@ -586,10 +596,10 @@ fn save_achievements(
         };
         transaction.execute(
             "INSERT INTO achievements (game_id, store_id, name, description, unlocked, unlocked_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             VALUES (?1, ?2, coalesce(nullif(?3, ''), ?2), ?4, ?5, ?6)
              ON CONFLICT (game_id, store_id) DO UPDATE SET
-                 name = excluded.name,
-                 description = excluded.description,
+                 name = coalesce(nullif(?3, ''), name),
+                 description = coalesce(excluded.description, description),
                  unlocked = max(unlocked, excluded.unlocked),
                  unlocked_at = coalesce(excluded.unlocked_at, unlocked_at),
                  removed = 0",
