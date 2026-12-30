@@ -3,22 +3,25 @@
 #[cfg(test)]
 mod tests;
 
-use std::{collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use completoad_core::{
+    covers::{Cover, Download},
     i18n::{TextId, Texts},
     library::Store,
     shelf::{Note, Section, SectionKind, Shelf, ShelfGame},
     steam::Finished,
 };
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, ListAlignment, ListOffset, ListState, Pixels,
-    Rgba, Role, SharedString, Window, div, list, prelude::*, px, relative, rgb,
+    AnyElement, Context, Div, ElementId, FontWeight, ListAlignment, ListOffset, ListState,
+    ObjectFit, Pixels, Rgba, Role, SharedString, Window, div, img, list, prelude::*, px, relative,
+    rgb,
 };
 
 use crate::{
     brand,
     colors::Colors,
+    covers::{CoverImages, Shown, Wanted},
     scrollbar::{Grab, scrollbar},
 };
 
@@ -28,6 +31,8 @@ const SIDE: f32 = 36.;
 const AFTER_SECTION: f32 = 44.;
 /// How far the arrows go.
 const STEP: Pixels = px(60.);
+/// How much of the shelf has its covers before anyone sees it, above and below.
+const BAND: f32 = 400.;
 
 /// The colors behind the name of a game without a cover.
 const NO_COVER: [u32; 6] = [0x2c6e63, 0x7a4a1d, 0x5a3f8f, 0x8f3350, 0x2d5c8f, 0x4d6b1f];
@@ -41,6 +46,7 @@ pub struct ShelfView {
     list: ListState,
     held: Option<Held>,
     grab: Grab,
+    pub covers: CoverImages,
 }
 
 /// Something that the list draws as a whole.
@@ -116,6 +122,11 @@ impl Grid {
         }
     }
 
+    /// The widest that a cover can be, which does not change with every width of the window.
+    fn widest(&self) -> f32 {
+        if self.big { 240. } else { 140. }
+    }
+
     /// About how tall a row is. It is taller if some name takes two lines.
     fn height(&self) -> f32 {
         let texts = if self.big { 65. } else { 26. };
@@ -151,6 +162,22 @@ impl Row {
     }
 }
 
+/// Takes rows until they fill a space, and says how much of it they leave.
+fn fill<'a>(
+    rows: impl Iterator<Item = &'a Row>,
+    width: f32,
+    mut space: f32,
+) -> (Vec<&'a Row>, f32) {
+    let taken = rows.take_while(|row| {
+        let has_space = space > 0.;
+        if has_space {
+            space -= row.height(width);
+        }
+        has_space
+    });
+    (taken.collect(), space)
+}
+
 fn rows(sections: Vec<Section>, width: f32) -> Vec<Row> {
     let mut rows = Vec::new();
     for Section { kind, games } in sections {
@@ -171,7 +198,7 @@ fn rows(sections: Vec<Section>, width: f32) -> Vec<Row> {
 }
 
 impl ShelfView {
-    pub fn new(texts: Rc<Texts>) -> Self {
+    pub fn new(texts: Rc<Texts>, server: Arc<dyn Download>) -> Self {
         Self {
             texts,
             shelf: Shelf::default(),
@@ -180,6 +207,7 @@ impl ShelfView {
             list: ListState::new(0, ListAlignment::Top, px(0.)),
             held: None,
             grab: Grab::default(),
+            covers: CoverImages::new(server),
         }
     }
 
@@ -301,6 +329,33 @@ impl ShelfView {
             .or_else(|| Some((rows.last()?.places().pop()?, rows.len() - 1)))
     }
 
+    /// The covers that are seen or are about to be, from the ones that matter the most.
+    fn covers_near(&self, window: &Window) -> Vec<Wanted> {
+        let top = self.list.logical_scroll_top();
+        let (above, below) = self.rows.split_at(top.item_ix.min(self.rows.len()));
+        let hidden = f32::from(top.offset_in_item);
+        let window_height = f32::from(window.viewport_size().height);
+
+        let space = hidden + window_height + BAND;
+        let (mut near, empty) = fill(below.iter(), self.width, space);
+        // At the end, the list goes up until it fills the window.
+        let above_space = (BAND - hidden).max(0.) + (empty - BAND).max(0.);
+        near.extend(fill(above.iter().rev(), self.width, above_space).0);
+
+        let scale = window.scale_factor();
+        let games = near.iter().flat_map(|row| match row {
+            Row::Heading { .. } => Default::default(),
+            Row::Games { kind, games, .. } => {
+                let width = (Grid::new(*kind, self.width).widest() * scale).round() as u32;
+                let covers = games.iter().filter_map(cover_of);
+                covers
+                    .map(|cover| Wanted { cover, width })
+                    .collect::<Vec<_>>()
+            }
+        });
+        games.collect()
+    }
+
     fn row(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let colors = Colors::of(cx);
         let Some(row) = self.rows.get(index) else {
@@ -347,6 +402,27 @@ impl ShelfView {
             .pb(px(14.))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(div().text_color(colors.muted).child(games))
+    }
+
+    fn cover(&self, game: &ShelfGame, width: f32, colors: &Colors) -> Div {
+        let left = game.note == Some(Note::LeftLibrary);
+        let shown = cover_of(game).map_or(Shown::Nothing, |cover| self.covers.get(&cover));
+        div()
+            .w(px(width))
+            .h(px(width * 1.5))
+            .rounded(px(6.))
+            .when(left, |cover| cover.opacity(0.42))
+            .map(|cover| match shown {
+                Shown::Image(image) => cover.child(
+                    img(image)
+                        .size_full()
+                        .rounded(px(6.))
+                        .object_fit(ObjectFit::Cover)
+                        .grayscale(left),
+                ),
+                Shown::NotYet => cover.bg(colors.panel),
+                Shown::Nothing => cover.child(no_cover(game, width, left)),
+            })
     }
 
     /// A game, which is a single thing for a screen reader.
@@ -401,11 +477,19 @@ impl ShelfView {
             .aria_label(said)
             .flex_none()
             .w(px(grid.cover))
-            .child(cover(game, grid.cover))
+            .child(self.cover(game, grid.cover, colors))
             .child(name)
             .children(progress)
             .children(note.map(line))
     }
+}
+
+fn cover_of(game: &ShelfGame) -> Option<Cover> {
+    Some(Cover {
+        store: game.store,
+        store_id: game.store_id.clone(),
+        path: game.cover.clone()?,
+    })
 }
 
 /// A thin bar with a part that is already done, from 0 to 1.
@@ -424,17 +508,6 @@ fn element_id(game: &ShelfGame) -> ElementId {
         Store::Xbox => "xbox",
     };
     ElementId::Name(SharedString::from(format!("{store}-{}", game.store_id)))
-}
-
-fn cover(game: &ShelfGame, width: f32) -> Div {
-    let left = game.note == Some(Note::LeftLibrary);
-    div()
-        .w(px(width))
-        .h(px(width * 1.5))
-        .rounded(px(6.))
-        .overflow_hidden()
-        .when(left, |cover| cover.opacity(0.42))
-        .child(no_cover(game, width, left))
 }
 
 /// The name of a game over a color, which is always the same one for the same game.
@@ -469,6 +542,8 @@ impl Render for ShelfView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = window.viewport_size().width - crate::home::MENU_WIDTH;
         self.fit((f32::from(width) - 2. * SIDE).max(1.));
+        let near = self.covers_near(window);
+        self.covers.show(near, window, cx);
         let colors = Colors::of(cx);
         div()
             .size_full()

@@ -31,6 +31,15 @@ fn names(row: &Row) -> Vec<String> {
     }
 }
 
+/// No game has a cover here.
+struct NoServer;
+
+impl Download for NoServer {
+    fn download(&self, path: &str) -> Option<Vec<u8>> {
+        panic!("nobody expected {path}");
+    }
+}
+
 /// A window that only has the shelf.
 struct App {
     shelf: Entity<ShelfView>,
@@ -47,7 +56,7 @@ impl App {
         let games = Shelf::read(&library).unwrap();
         let (shelf, cx) = cx.add_window_view(|_, cx| {
             cx.set_global(Colors::for_appearance(gpui::WindowAppearance::Light));
-            let mut shelf = ShelfView::new(Rc::new(Texts::for_tag("en")));
+            let mut shelf = ShelfView::new(Rc::new(Texts::for_tag("en")), Arc::new(NoServer));
             shelf.set(games, cx);
             shelf
         });

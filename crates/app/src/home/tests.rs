@@ -8,6 +8,7 @@ mod syncing;
 use std::{collections::HashMap, sync::Mutex};
 
 use completoad_core::{
+    covers::Covers,
     library::{ListedGame, Store},
     steam::{Failure, Key, Request, Response},
 };
@@ -46,6 +47,12 @@ impl Transport for FakeSteam {
         answer
             .unwrap_or_else(|| panic!("nobody expected {name}"))
             .clone()
+    }
+}
+
+impl Download for FakeSteam {
+    fn download(&self, path: &str) -> Option<Vec<u8>> {
+        panic!("nobody expected {path}");
     }
 }
 
@@ -139,7 +146,11 @@ impl App {
         let folder = tempfile::tempdir().unwrap();
         let mut library = Library::open(&folder.path().join("library.db")).unwrap();
         prepare(&mut library);
-        let contents = Contents::read(&library).unwrap();
+        let opened = Opened {
+            contents: Contents::read(&library).unwrap(),
+            library,
+            covers: Arc::new(Covers::open(folder.path().join("covers"))),
+        };
 
         if let Some(key) = key {
             cx.update(|cx| cx.write_credentials(CREDENTIAL, ACCOUNT, key.as_bytes()))
@@ -147,8 +158,7 @@ impl App {
         }
         let steam = Arc::new(FakeSteam::with_two_games());
         let path = folder.path().to_owned();
-        let library = Ok((library, contents));
-        let (home, cx) = open_in(language, cx, library, Some(path), steam.clone());
+        let (home, cx) = open_in(language, cx, Ok(opened), Some(path), steam.clone());
         Self {
             home,
             cx,
@@ -257,26 +267,27 @@ impl App {
 /// Opens the window with a library or with what it says when there is none.
 pub fn open(
     cx: &mut TestAppContext,
-    library: Result<(Library, Contents), Problem>,
+    library: Result<Opened, Problem>,
     folder: Option<PathBuf>,
-    transport: Arc<dyn Transport>,
+    steam: Arc<impl Transport + Download + 'static>,
 ) -> (Entity<Home>, VisualTestContext) {
-    open_in("en", cx, library, folder, transport)
+    open_in("en", cx, library, folder, steam)
 }
 
 fn open_in(
     language: &str,
     cx: &mut TestAppContext,
-    library: Result<(Library, Contents), Problem>,
+    library: Result<Opened, Problem>,
     folder: Option<PathBuf>,
-    transport: Arc<dyn Transport>,
+    steam: Arc<impl Transport + Download + 'static>,
 ) -> (Entity<Home>, VisualTestContext) {
     cx.update(|cx| {
         cx.bind_keys(key_bindings());
         cx.bind_keys(text_field::key_bindings());
     });
     let connection = Connection {
-        transport,
+        transport: steam.clone(),
+        covers: steam,
         sleep: |_| {},
         credential: CREDENTIAL.to_owned(),
     };

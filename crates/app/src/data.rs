@@ -5,9 +5,11 @@ use std::{
     ffi::OsString,
     fs,
     path::{self, Path, PathBuf},
+    sync::Arc,
 };
 
 use completoad_core::{
+    covers::Covers,
     library::{self, Library, Store, SyncState},
     shelf::Shelf,
 };
@@ -22,12 +24,22 @@ const DATA_FOLDER: &str = if cfg!(debug_assertions) {
 
 const LIBRARY_FILE: &str = "library.db";
 
+/// Where the images of the games are, next to the library.
+const COVERS_FOLDER: &str = "covers";
+
 /// Why the library did not open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Problem {
     /// A newer version of the app has already used it.
     TooNew,
     Unavailable,
+}
+
+/// What the window needs to work.
+pub struct Opened {
+    pub library: Library,
+    pub contents: Contents,
+    pub covers: Arc<Covers>,
 }
 
 /// What the window shows of the library.
@@ -64,7 +76,7 @@ pub fn credential(folder: Option<&Path>) -> String {
 }
 
 /// Opens the library of a folder, which is `None` if the system does not say where it is.
-pub fn open_library(folder: Option<&Path>) -> Result<(Library, Contents), Problem> {
+pub fn open_library(folder: Option<&Path>) -> Result<Opened, Problem> {
     open(folder).map_err(|error| {
         eprintln!("Could not open the library: {error}");
         match error.downcast_ref() {
@@ -74,19 +86,22 @@ pub fn open_library(folder: Option<&Path>) -> Result<(Library, Contents), Proble
     })
 }
 
-fn open(folder: Option<&Path>) -> Result<(Library, Contents), Box<dyn Error>> {
+fn open(folder: Option<&Path>) -> Result<Opened, Box<dyn Error>> {
     let folder = folder.ok_or("the system does not say where to keep the data of an app")?;
     fs::create_dir_all(folder)?;
     let library = Library::open(&folder.join(LIBRARY_FILE))?;
     let contents = Contents::read(&library)?;
-    Ok((library, contents))
+    Ok(Opened {
+        library,
+        contents,
+        covers: Arc::new(Covers::open(folder.join(COVERS_FOLDER))),
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use completoad_core::{
+        covers::Download,
         i18n::{TextId, Texts},
         steam::{Failure, Request, Response, Transport},
     };
@@ -120,6 +135,12 @@ mod tests {
     impl Transport for NoSteam {
         fn send(&self, request: &Request<'_>) -> Result<Response, Failure> {
             panic!("nobody expected {}", request.path);
+        }
+    }
+
+    impl Download for NoSteam {
+        fn download(&self, path: &str) -> Option<Vec<u8>> {
+            panic!("nobody expected {path}");
         }
     }
 

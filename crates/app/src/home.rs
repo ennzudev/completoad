@@ -19,6 +19,7 @@ pub mod tests;
 use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use completoad_core::{
+    covers::Download,
     i18n::{TextId, Texts},
     library::{Library, SyncState},
     steam::Transport,
@@ -35,7 +36,7 @@ use sync::Syncing;
 
 use crate::{
     colors::Colors,
-    data::{Contents, Problem},
+    data::{Contents, Opened, Problem},
     shelf::{Move, ShelfView},
     text_field::{self, TextField},
 };
@@ -68,6 +69,8 @@ pub fn key_bindings() -> impl IntoIterator<Item = KeyBinding> {
 #[derive(Clone)]
 pub struct Connection {
     pub transport: Arc<dyn Transport>,
+    /// Where the covers are. It does not need the key.
+    pub covers: Arc<dyn Download>,
     /// Blocks the thread that calls it.
     pub sleep: fn(Duration),
     /// The name of the key in the password store of the system.
@@ -177,7 +180,7 @@ impl Action {
 impl Home {
     pub fn new(
         texts: Texts,
-        library: Result<(Library, Contents), Problem>,
+        library: Result<Opened, Problem>,
         folder: Option<PathBuf>,
         connection: Connection,
         window: &mut Window,
@@ -207,7 +210,7 @@ impl Home {
         }
 
         let mut home = Self {
-            shelf: cx.new(|_| ShelfView::new(texts.clone())),
+            shelf: cx.new(|_| ShelfView::new(texts.clone(), connection.covers.clone())),
             texts,
             folder,
             connection,
@@ -232,13 +235,18 @@ impl Home {
     /// Continues with the library, or says why it did not open.
     fn opened(
         &mut self,
-        library: Result<(Library, Contents), Problem>,
+        library: Result<Opened, Problem>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match library {
-            Ok((library, contents)) => {
+            Ok(Opened {
+                library,
+                contents,
+                covers,
+            }) => {
                 self.library = Some(library);
+                self.shelf.update(cx, |shelf, _| shelf.covers.open(covers));
                 self.has(contents, cx);
                 self.show(Screen::Shelf, window, cx);
                 self.read_key(false, window, cx);

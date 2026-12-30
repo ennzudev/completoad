@@ -60,6 +60,10 @@ impl Home {
         self.syncing = Some(Syncing::default());
         self.stopped = None;
         self.incomplete_hidden = false;
+        self.shelf.update(cx, |shelf, cx| {
+            shelf.covers.try_again();
+            cx.notify();
+        });
         // The button that started it is not there anymore.
         window.focus(&self.focus_handle, cx);
         cx.notify();

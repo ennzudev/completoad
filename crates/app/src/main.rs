@@ -4,6 +4,7 @@
 
 mod brand;
 mod colors;
+mod covers;
 mod data;
 mod home;
 mod scrollbar;
@@ -41,8 +42,10 @@ fn open_home(cx: &mut App) {
         std::env::var_os("COMPLETOAD_DATA_DIR"),
         dirs::data_local_dir(),
     );
+    let http = Arc::new(Http::new());
     let connection = Connection {
-        transport: Arc::new(Http::new()),
+        transport: http.clone(),
+        covers: http,
         sleep: thread::sleep,
         credential: data::credential(folder.as_deref()),
     };

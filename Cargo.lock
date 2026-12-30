@@ -975,6 +975,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "image",
  "sys-locale",
  "tempfile",
  "windows",
