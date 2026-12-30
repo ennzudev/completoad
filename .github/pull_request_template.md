@@ -1,4 +1,4 @@
-Closes #
+Closes # <!-- Delete this line if there is no issue. -->
 
 ## Summary
 
@@ -16,7 +16,7 @@ Closes #
 
 ## Checklist
 
-- [ ] The change does one thing, and it is the one in the issue.
+- [ ] The change does one thing, and it is the one in the issue, if there is one.
 - [ ] I wrote a test that failed before the change, or explained above why there is none.
 - [ ] New texts are in the English and Spanish language files.
 - [ ] If I changed the README, I changed it in both languages.

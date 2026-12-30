@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # A new push to a pull request replaces its previous run. Every commit in main is checked.
+  # A new push to a pull request replaces its previous run. In main, a run in progress always finishes.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

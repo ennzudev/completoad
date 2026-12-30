@@ -20,7 +20,7 @@ cargo test --workspace          # test everything
 
 On Windows, the last one opens the app's window for a moment and closes it.
 
-Before you push, run what CI runs:
+Before you push, run these commands. CI runs them too, and also checks that the core does not depend on GPUI:
 
 ```sh
 cargo fmt --check
