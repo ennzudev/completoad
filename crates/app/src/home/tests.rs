@@ -711,39 +711,63 @@ fn an_error_while_syncing_keeps_what_there_was(cx: &mut TestAppContext) {
 /// The first game arrives and Steam stops with the second one.
 #[gpui::test]
 fn an_error_halfway_leaves_the_rest_for_later(cx: &mut TestAppContext) {
+    const CALL: &str = "GetGameAchievements 2";
     let one_left = "1 game to go. The rest are already saved.";
-    let down = "Steam is not responding properly. Try again later. Your library is as it was.";
+    let offline =
+        "There is no connection to Steam. 1 game to go; check your internet and continue.";
+    let down = "Steam is not responding properly. 1 game to go; wait a few minutes and continue.";
     let busy =
         "Steam is not taking more requests for now. 1 game to go; wait a few minutes and continue.";
+    let private = "Steam does not let Completoad see your games. In your profile's privacy \
+                   settings, set “Game details” to public.";
     let mut app = App::connected(cx);
-    let call = "GetGameAchievements 2";
 
-    app.steam.answer(call, 500, None, "");
+    // An error that does not say how many are left also continues where it was.
+    let player = "GetPlayerAchievements 2";
+    app.steam.answer(player, 403, None, "{}");
     app.click("sync");
-    app.sees(&[READY, "Error", down, "Try again"]);
+    app.sees(&[READY, "Error", private, "Try again"]);
     app.steam.calls();
     app.click("retry");
     let calls = app.steam.calls();
-    assert_eq!(calls, [call, call], "it continues where it was");
+    assert_eq!(calls, [CALL, player], "it continues where it was");
 
-    app.steam.fail(call, Failure::Offline);
-    app.click("sync");
-    app.sees(&[READY, "Warning", one_left, "Continue"]);
-    app.does_not_see(&["Error"]);
+    type Break = fn(&FakeSteam);
+    // The last one is how many times it asks before it stops.
+    let errors: [(&str, Break, usize); 3] = [
+        (offline, |steam| steam.fail(CALL, Failure::Offline), 1),
+        (down, |steam| steam.answer(CALL, 500, None, ""), 2),
+        (down, |steam| steam.fail(CALL, Failure::NoAnswer), 2),
+    ];
+    for (text, break_steam, attempts) in errors {
+        break_steam(&app.steam);
+        app.click("sync");
+        app.sees(&[READY, "Error", text, "Continue", "Sync", "Change key"]);
+        app.does_not_see(&["Warning", "Try again", one_left]);
+        let shown = app.shown();
+        assert!(
+            !shown
+                .iter()
+                .any(|t| t.contains("Your library is as it was")),
+            "the first game did arrive: {shown:#?}"
+        );
 
-    app.steam.answer(call, 200, Some(84), "");
+        app.steam.calls();
+        app.click("continue");
+        app.sees(&[READY, "Error", text, "Continue"]);
+        let calls = app.steam.calls();
+        assert_eq!(calls, vec![CALL; attempts], "it continues where it was");
+    }
+
+    app.steam.answer(CALL, 200, Some(84), "");
     app.click("continue");
     app.sees(&[READY, "Warning", busy, "Continue"]);
     app.does_not_see(&["Error", one_left]);
 
-    app.steam.answer(call, 500, None, "");
-    app.click("continue");
-    app.sees(&[READY, "Error", down, "Try again"]);
-
     app.steam.calls();
-    app.steam.answer(call, 200, Some(42), "");
-    app.click("retry");
-    assert_eq!(app.steam.calls(), [call], "it continues where it was");
+    app.steam.answer(CALL, 200, Some(42), "");
+    app.click("continue");
+    assert_eq!(app.steam.calls(), [CALL], "it continues where it was");
 }
 
 #[gpui::test]

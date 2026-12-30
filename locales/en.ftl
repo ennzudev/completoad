@@ -83,7 +83,18 @@ problem-other-account = This library belongs to another Steam account. Paste the
 problem-key-rejected = Steam rejected your key. Check it or create another one.
 problem-profile-private = Steam does not let Completoad see your games. In your profile's privacy settings, set “Game details” to public.
 problem-offline = There is no connection to Steam. Check your internet. Your library is as it was.
+# When some games are left, the ones before them are already saved.
+problem-offline-left =
+    { $count ->
+        [one] There is no connection to Steam. { $count } game to go; check your internet and continue.
+       *[other] There is no connection to Steam. { $count } games to go; check your internet and continue.
+    }
 problem-steam-down = Steam is not responding properly. Try again later. Your library is as it was.
+problem-steam-down-left =
+    { $count ->
+        [one] Steam is not responding properly. { $count } game to go; wait a few minutes and continue.
+       *[other] Steam is not responding properly. { $count } games to go; wait a few minutes and continue.
+    }
 problem-key-not-saved = Completoad could not save your key on this computer, so it did not connect Steam.
 problem-library-not-saved = Completoad could not save to your library. Check that there is space on the disk.
 problem-busy =

@@ -176,8 +176,6 @@ struct Done {
 enum Problem {
     Profile(TextId),
     Notice(Notice),
-    /// It is enough to say how many games are left.
-    Left,
 }
 
 impl Problem {
@@ -201,8 +199,16 @@ impl Problem {
             steam::Error::ProfilePrivate => {
                 error_with(TextId::ProblemProfilePrivate, Action::Retry)
             }
-            steam::Error::Offline { .. } if left > 0 => Self::Left,
+            steam::Error::Offline { .. } if left > 0 => {
+                error_with(TextId::ProblemOfflineLeft { count: left }, Action::Continue)
+            }
             steam::Error::Offline { .. } => error_with(TextId::ProblemOffline, Action::Retry),
+            steam::Error::Unexpected { .. } | steam::Error::NoAnswer { .. } if left > 0 => {
+                error_with(
+                    TextId::ProblemSteamDownLeft { count: left },
+                    Action::Continue,
+                )
+            }
             steam::Error::Busy { .. } if left > 0 => Self::Notice(Notice {
                 kind: Kind::Warning,
                 text: TextId::ProblemBusy { count: left },
@@ -433,7 +439,6 @@ impl Home {
         match Problem::new(error, 0) {
             Problem::Profile(text) => connect.profile_problem = Some(text),
             Problem::Notice(notice) => connect.problem = Some(notice),
-            Problem::Left => {}
         }
         self.show(Screen::Connect(connect), window, cx);
     }
@@ -595,7 +600,7 @@ impl Home {
                 self.show(Screen::Connect(connect), window, cx);
             }
             Some(Problem::Notice(notice)) => self.show(Screen::Ready(Some(notice)), window, cx),
-            Some(Problem::Left) | None => self.show(Screen::Ready(None), window, cx),
+            None => self.show(Screen::Ready(None), window, cx),
         }
     }
 

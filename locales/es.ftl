@@ -87,7 +87,18 @@ problem-other-account = Esta biblioteca es de otra cuenta de Steam. Pega el enla
 problem-key-rejected = Steam rechazó tu clave. Revísala o crea otra.
 problem-profile-private = Steam no deja ver tus juegos. En la privacidad de tu perfil, pon «Detalles de los juegos» en público.
 problem-offline = No hay conexión con Steam. Revisa tu internet. Tu biblioteca sigue como estaba.
+# When some games are left, the ones before them are already saved.
+problem-offline-left =
+    { $count ->
+        [one] No hay conexión con Steam. Falta { $count } juego; revisa tu internet y continúa.
+       *[other] No hay conexión con Steam. Faltan { $count } juegos; revisa tu internet y continúa.
+    }
 problem-steam-down = Steam no está respondiendo bien. Inténtalo más tarde. Tu biblioteca sigue como estaba.
+problem-steam-down-left =
+    { $count ->
+        [one] Steam no está respondiendo bien. Falta { $count } juego; espera unos minutos y continúa.
+       *[other] Steam no está respondiendo bien. Faltan { $count } juegos; espera unos minutos y continúa.
+    }
 problem-key-not-saved = Completoad no pudo guardar tu clave en este equipo, así que no conectó Steam.
 problem-library-not-saved = Completoad no pudo guardar en tu biblioteca. Revisa que haya espacio en el disco.
 problem-busy =

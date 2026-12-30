@@ -119,7 +119,9 @@ text_ids! {
     ProblemKeyRejected => "problem-key-rejected",
     ProblemProfilePrivate => "problem-profile-private",
     ProblemOffline => "problem-offline",
+    ProblemOfflineLeft { count } => "problem-offline-left",
     ProblemSteamDown => "problem-steam-down",
+    ProblemSteamDownLeft { count } => "problem-steam-down-left",
     ProblemKeyNotSaved => "problem-key-not-saved",
     ProblemLibraryNotSaved => "problem-library-not-saved",
     ProblemBusy { count } => "problem-busy",
@@ -374,6 +376,8 @@ mod tests {
             };
             differs(|count| TextId::GamesLeft { count });
             differs(|count| TextId::ProblemBusy { count });
+            differs(|count| TextId::ProblemOfflineLeft { count });
+            differs(|count| TextId::ProblemSteamDownLeft { count });
             differs(|count| TextId::GamesIncomplete { count });
             differs(|count| TextId::ReadyGames { count });
             differs(|count| TextId::ReadyAchievements { count });
