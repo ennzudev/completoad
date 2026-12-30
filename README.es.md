@@ -16,6 +16,25 @@ Una app de escritorio gratuita y de código abierto para quienes terminan sus ju
 
 Primero sale para Windows.
 
+## Compilar desde el código
+
+En Windows necesitas:
+
+- [rustup](https://rustup.rs). Instala la versión correcta de Rust la primera vez que compilas.
+- [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) con **Desarrollo para el escritorio con C++**, que incluye el SDK de Windows. La compilación usa sus programas `fxc.exe` y `rc.exe`.
+
+Después:
+
+```sh
+git clone https://github.com/ennzudev/completoad.git
+cd completoad
+cargo run --release
+```
+
+La primera compilación tarda unos minutos, porque también compila GPUI.
+
+Para cambiar algo o agregar un idioma, lee [CONTRIBUTING.md](CONTRIBUTING.md) (en inglés).
+
 ## Créditos
 
 Creado por Ennzu.
