@@ -1,7 +1,7 @@
 # The name of the app, also used as the window title. Do not translate it.
 app-name = Completoad
 
-# Shown when the library has no games.
+# Shown when Steam is connected and the library has no games.
 library-empty = Todavía no hay juegos aquí.
 
 ## Window that opens when the library does not. Text between ** is shown in bold.
@@ -30,32 +30,89 @@ connect-profile-help = Empieza con steamcommunity.com/id/ o steamcommunity.com/p
 connect-submit = Conectar y traer mis juegos
 connect-checking = Revisando tu clave…
 
-## Import screen, shown while the games arrive.
+## Menu, always at the left of the window.
+
+menu-shelf = Estante
+menu-settings = Ajustes
+# These two take the place of button-sync.
+menu-syncing = Sincronizando
+menu-connect-store = Conectar una tienda
+
+## Shelf. Each section goes before how many games it has.
+
+shelf-to-finish = Por cerrar
+shelf-completed = Al 100%
+shelf-not-started = Sin empezar
+shelf-no-achievements = Sin logros
+# How many achievements of a game are unlocked.
+game-progress = { $unlocked } de { $total }
+game-left-library = Ya no está en tu Steam
+game-not-updated = Sin actualizar
+game-no-achievements-yet = Logros sin traer
+# Shown while there is no key.
+empty-connect-title = Trae tus juegos de Steam
+empty-connect = Completoad lee tu biblioteca, tus horas y tus logros con una clave tuya, que se queda en esta computadora.
+
+## Notices of the menu. They are short, and Settings says more.
 
 import-title = Trayendo tus juegos
-import-progress = { $done } de { $total }
-import-note = Puedes cerrar la app. Lo que ya llegó queda guardado y después sigues con los que faltan.
+# How many games are done.
+notice-importing = { $done } de { $total }. Puedes cerrar la app y seguir después.
+notice-left-title =
+    { $left ->
+        [one] Falta { $left } de { $total } { $total ->
+            [one] juego
+           *[other] juegos
+        }
+       *[other] Faltan { $left } de { $total } juegos
+    }
+# $time is in minutes and seconds, such as 0:30.
+notice-pause = Steam pidió una pausa. Sigue sola en { $time }.
+notice-connection-lost = Se cortó la conexión con Steam.
+notice-steam-down = Steam no está respondiendo bien.
+notice-steam-down-title = Steam no responde bien
+notice-busy = Steam pidió esperar. Continúa en unos minutos.
+# Shown when the app opens and the last sync did not end.
+notice-left-reopen = Quedaron pendientes la última vez.
+notice-offline-title = Sin internet
+notice-offline = Lo guardado sigue aquí.
+notice-key-rejected-title = Steam rechazó tu clave
+notice-key-rejected = Tus juegos siguen aquí, pero no se actualizan.
+notice-key-unreadable-title = No se pudo leer tu clave
+notice-key-unreadable = Pégala otra vez para actualizar tus juegos.
+notice-private-title = Tu perfil es privado
+notice-private = Steam no deja leer tus juegos.
+notice-profile-title = Perfil no encontrado
+notice-profile = Revisa el enlace que pegaste.
+notice-other-account-title = Es otra cuenta de Steam
+notice-other-account = Esta biblioteca es de otra cuenta. No se cambió nada.
+notice-not-saved-title = No se pudo guardar
+notice-not-saved = Revisa que haya espacio en el disco.
+notice-not-saved-left =
+    { $count ->
+        [one] Revisa que haya espacio en el disco. Falta { $count } juego.
+       *[other] Revisa que haya espacio en el disco. Faltan { $count } juegos.
+    }
+notice-incomplete-title =
+    { $count ->
+        [one] { $count } juego incompleto
+       *[other] { $count } juegos incompletos
+    }
+notice-incomplete = Steam no entregó todos sus logros.
+
+## Settings.
+
+settings-stores = Tiendas
+store-steam = Steam
+store-connected = Conectada.
+store-not-connected = Sin conectar.
+settings-new-key = Clave nueva de Steam
+settings-key-hint = 32 letras y números
+settings-private-next = Cuando lo cambies, vuelve aquí y sincroniza.
+
+## What Settings says about a sync.
+
 import-pause = Steam pidió una pausa. Completoad continúa en { $seconds } s.
-
-## Summary, shown when Steam is connected.
-
-ready-title = Tu Steam está en Completoad
-# These three go below a number, which is not part of the text. $count is that number.
-ready-games =
-    { $count ->
-        [one] juego
-       *[other] juegos
-    }
-ready-completed =
-    { $count ->
-        [one] completado
-       *[other] completados
-    }
-ready-achievements =
-    { $count ->
-        [one] logro
-       *[other] logros
-    }
 games-left =
     { $count ->
         [one] Falta { $count } juego. Los demás ya están guardados.
@@ -74,6 +131,16 @@ button-sync = Sincronizar
 button-change-key = Cambiar la clave
 button-retry = Reintentar
 button-continue = Continuar
+button-connect-steam = Conectar Steam
+button-connect = Conectar
+button-paste-key = Pegar la clave
+button-see-how = Ver cómo cambiarlo
+button-check-profile = Revisar el perfil
+button-check-account = Revisar la cuenta
+button-hide = Ocultar
+button-save = Guardar
+button-get-key = Sacar una clave
+button-open-privacy = Abrir la privacidad de Steam
 button-open-again = Intentar otra vez
 button-open-folder = Abrir la carpeta
 button-download = Descargar la versión nueva
@@ -85,20 +152,21 @@ window-minimize = Minimizar
 window-maximize = Maximizar
 window-restore = Restaurar
 
-## What kind of notice it is, shown above its text.
+## What kind of message it is, shown next to its text when someone connects.
 
 notice-error = Error
-notice-warning = Advertencia
 notice-wait = Espera
 
-## What can go wrong.
+## What can go wrong. The words between ** are the ones that stand out.
 
 problem-key-malformed = Esa no es una clave de Steam. Son 32 letras y números, sin espacios.
 problem-profile-unrecognized = Completoad no reconoce ese enlace. Pega el que empieza con steamcommunity.com/id/ o steamcommunity.com/profiles/.
-problem-profile-not-found = Steam no encuentra ese perfil. Revisa el enlace.
-problem-other-account = Esta biblioteca es de otra cuenta de Steam. Pega el enlace de esa cuenta.
-problem-key-rejected = Steam rechazó tu clave. Revísala o crea otra.
-problem-profile-private = Steam no deja ver tus juegos. En la privacidad de tu perfil, pon «Detalles de los juegos» en público.
+problem-profile-not-found = **Steam no encuentra ese perfil.** Revisa el enlace.
+problem-other-account = **Esta biblioteca es de otra cuenta de Steam.** Pega el enlace de esa cuenta.
+problem-key-rejected = **Steam rechazó tu clave.** Revísala o crea otra.
+# What the system had was not a key, or it did not let the app read it.
+problem-key-unreadable = **Completoad no pudo leer tu clave guardada.** Pégala otra vez.
+problem-profile-private = **Steam no deja ver tus juegos.** En la privacidad de tu perfil, pon «Detalles de los juegos» en público.
 problem-offline = No hay conexión con Steam. Revisa tu internet. Tu biblioteca sigue como estaba.
 # When some games are left, the ones before them are already saved.
 problem-offline-left =
@@ -113,7 +181,7 @@ problem-steam-down-left =
        *[other] Steam no está respondiendo bien. Faltan { $count } juegos; espera unos minutos y continúa.
     }
 problem-key-not-saved = Completoad no pudo guardar tu clave en este equipo, así que no conectó Steam.
-problem-library-not-saved = Completoad no pudo guardar en tu biblioteca. Revisa que haya espacio en el disco.
+problem-library-not-saved = **Completoad no pudo guardar en tu biblioteca.** Revisa que haya espacio en el disco.
 problem-busy =
     { $count ->
         [one] Steam no deja pedir más por ahora. Falta { $count } juego; espera unos minutos y continúa.

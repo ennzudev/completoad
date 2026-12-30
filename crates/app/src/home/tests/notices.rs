@@ -1,0 +1,504 @@
+//! What the menu says after a sync, and where its button goes.
+
+use completoad_core::{library, steam};
+
+use super::{super::sync::Done, *};
+
+const TAGS: [&str; 2] = ["es", "en"];
+
+/// Where the button of a notice goes.
+#[derive(Clone, Copy)]
+enum Goes {
+    /// It has none.
+    Nowhere,
+    /// Brings the games that are left.
+    Continue,
+    /// Asks for everything again.
+    Sync,
+    /// The form of Settings with the new key.
+    KeyForm,
+    /// Settings, with how to make the profile public.
+    Privacy,
+    /// The screen that connects Steam, with the problem in the link.
+    Profile,
+}
+
+/// Every text is in Spanish and in English.
+struct Situation {
+    happen: fn(&mut App),
+    title: [&'static str; 2],
+    detail: [&'static str; 2],
+    button: [&'static str; 2],
+    goes: Goes,
+    settings: [&'static str; 2],
+}
+
+impl App {
+    /// With a key and both games, in a language.
+    fn synced(language: &str, cx: &mut TestAppContext) -> Self {
+        let mut app = Self::open_in(language, cx, Some(KEY), |_| {});
+        app.click("menu-sync");
+        app.steam.calls();
+        app
+    }
+
+    fn sync_with(&mut self, break_steam: impl Fn(&FakeSteam)) {
+        break_steam(&self.steam);
+        self.click("menu-sync");
+        self.steam.calls();
+    }
+
+    /// A sync that ended with an error that the fake Steam does not give.
+    fn stop_with(&mut self, error: steam::Error, has_list: bool) {
+        self.home.update(&mut self.cx, |home, cx| {
+            let library = home.library.take().unwrap();
+            let done = Done {
+                contents: Contents::read(&library).ok(),
+                library,
+                has_list,
+                result: Err(error),
+            };
+            home.finish_sync(done, cx);
+        });
+    }
+
+    fn unlist_the_second_game(&mut self) {
+        self.home.update(&mut self.cx, |home, _| {
+            let library = home.library.as_mut().unwrap();
+            let mut games = listed(2);
+            games[0].name = "Lily Pads".to_owned();
+            library.start_sync(Store::Steam, ACCOUNT, &games).unwrap();
+        });
+    }
+}
+
+const SECOND: &str = "GetGameAchievements 2";
+
+fn situations() -> Vec<Situation> {
+    const CONTINUE: [&str; 2] = ["Continuar", "Continue"];
+    const RETRY: [&str; 2] = ["Reintentar", "Try again"];
+    const ONE_LEFT: [&str; 2] = ["Falta 1 de 2 juegos", "1 of 2 games to go"];
+    const DOWN: Situation = Situation {
+        happen: |app| app.sync_with(|steam| steam.answer("GetOwnedGames", 500, None, "")),
+        title: ["Steam no responde bien", "Steam is not responding"],
+        detail: ["Lo guardado sigue aquí.", "What you saved is still here."],
+        button: RETRY,
+        goes: Goes::Sync,
+        settings: [
+            "Steam no está respondiendo bien. Inténtalo más tarde. Tu biblioteca sigue como estaba.",
+            "Steam is not responding properly. Try again later. Your library is as it was.",
+        ],
+    };
+    const DOWN_HALFWAY: Situation = Situation {
+        happen: |app| app.sync_with(|steam| steam.answer(SECOND, 500, None, "")),
+        title: ONE_LEFT,
+        detail: [
+            "Steam no está respondiendo bien.",
+            "Steam is not responding properly.",
+        ],
+        button: CONTINUE,
+        goes: Goes::Continue,
+        settings: [
+            "Steam no está respondiendo bien. Falta 1 juego; espera unos minutos y continúa.",
+            "Steam is not responding properly. 1 game to go; wait a few minutes and continue.",
+        ],
+    };
+    vec![
+        Situation {
+            happen: |app| app.start_syncing(6, 17),
+            title: ["Trayendo tus juegos", "Bringing in your games"],
+            detail: [
+                "6 de 17. Puedes cerrar la app y seguir después.",
+                "6 of 17. You can close the app and continue later.",
+            ],
+            button: [""; 2],
+            goes: Goes::Nowhere,
+            settings: ["Sincronizando", "Syncing"],
+        },
+        Situation {
+            happen: |app| {
+                app.start_syncing(11, 17);
+                app.pause(30);
+            },
+            title: ["Faltan 6 de 17 juegos", "6 of 17 games to go"],
+            detail: [
+                "Steam pidió una pausa. Sigue sola en 0:30.",
+                "Steam asked for a pause. It continues by itself in 0:30.",
+            ],
+            button: [""; 2],
+            goes: Goes::Nowhere,
+            settings: [
+                "Steam pidió una pausa. Completoad continúa en 30 s.",
+                "Steam asked for a pause. Completoad will continue in 30 s.",
+            ],
+        },
+        Situation {
+            happen: |app| app.sync_with(|steam| steam.fail(SECOND, Failure::Offline)),
+            title: ONE_LEFT,
+            detail: [
+                "Se cortó la conexión con Steam.",
+                "The connection to Steam was lost.",
+            ],
+            button: CONTINUE,
+            goes: Goes::Continue,
+            settings: [
+                "No hay conexión con Steam. Falta 1 juego; revisa tu internet y continúa.",
+                "There is no connection to Steam. 1 game to go; check your internet and continue.",
+            ],
+        },
+        DOWN_HALFWAY,
+        Situation {
+            happen: |app| app.sync_with(|steam| steam.fail(SECOND, Failure::NoAnswer)),
+            ..DOWN_HALFWAY
+        },
+        Situation {
+            happen: |app| app.sync_with(|steam| steam.answer(SECOND, 200, Some(84), "")),
+            title: ONE_LEFT,
+            detail: [
+                "Steam pidió esperar. Continúa en unos minutos.",
+                "Steam asked to wait. Continue in a few minutes.",
+            ],
+            button: CONTINUE,
+            goes: Goes::Continue,
+            settings: [
+                "Steam no deja pedir más por ahora. Falta 1 juego; espera unos minutos y \
+                 continúa.",
+                "Steam is not taking more requests for now. 1 game to go; wait a few minutes and \
+                 continue.",
+            ],
+        },
+        Situation {
+            happen: |app| app.sync_with(|steam| steam.fail("GetOwnedGames", Failure::Offline)),
+            title: ["Sin internet", "No internet"],
+            detail: DOWN.detail,
+            button: [""; 2],
+            goes: Goes::Nowhere,
+            settings: [
+                "No hay conexión con Steam. Revisa tu internet. Tu biblioteca sigue como estaba.",
+                "There is no connection to Steam. Check your internet. Your library is as it was.",
+            ],
+        },
+        DOWN,
+        Situation {
+            happen: |app| app.sync_with(|steam| steam.fail("GetOwnedGames", Failure::NoAnswer)),
+            ..DOWN
+        },
+        Situation {
+            happen: |app| app.sync_with(|steam| steam.answer("GetOwnedGames", 429, None, "")),
+            ..DOWN
+        },
+        Situation {
+            happen: |app| {
+                app.sync_with(|steam| steam.answer("GetOwnedGames", 401, None, "<html></html>"));
+            },
+            title: ["Steam rechazó tu clave", "Steam rejected your key"],
+            detail: [
+                "Tus juegos siguen aquí, pero no se actualizan.",
+                "Your games are still here, but they are not updated.",
+            ],
+            button: ["Cambiar la clave", "Change key"],
+            goes: Goes::KeyForm,
+            settings: [
+                "Steam rechazó tu clave. Revísala o crea otra.",
+                "Steam rejected your key. Check it or create another one.",
+            ],
+        },
+        Situation {
+            happen: |app| {
+                app.home.update(&mut app.cx, |home, cx| {
+                    let locked = std::io::Error::other("the store is locked");
+                    home.found_key(Err(locked.into()), cx);
+                });
+            },
+            title: ["No se pudo leer tu clave", "Your key could not be read"],
+            detail: [
+                "Pégala otra vez para actualizar tus juegos.",
+                "Paste it again to update your games.",
+            ],
+            button: ["Pegar la clave", "Paste the key"],
+            goes: Goes::KeyForm,
+            settings: [
+                "Completoad no pudo leer tu clave guardada. Pégala otra vez.",
+                "Completoad could not read your saved key. Paste it again.",
+            ],
+        },
+        Situation {
+            happen: |app| {
+                app.sync_with(|steam| {
+                    steam.answer("GetOwnedGames", 200, None, r#"{"response":{}}"#)
+                });
+            },
+            title: ["Tu perfil es privado", "Your profile is private"],
+            detail: [
+                "Steam no deja leer tus juegos.",
+                "Steam does not let Completoad read your games.",
+            ],
+            button: ["Ver cómo cambiarlo", "See how to change it"],
+            goes: Goes::Privacy,
+            settings: [
+                "Steam no deja ver tus juegos. En la privacidad de tu perfil, pon «Detalles de los \
+                 juegos» en público.",
+                "Steam does not let Completoad see your games. In your profile's privacy settings, \
+                 set “Game details” to public.",
+            ],
+        },
+        Situation {
+            happen: |app| app.stop_with(steam::Error::ProfileNotFound, false),
+            title: ["Perfil no encontrado", "Profile not found"],
+            detail: [
+                "Revisa el enlace que pegaste.",
+                "Check the link you pasted.",
+            ],
+            button: ["Revisar el perfil", "Check the profile"],
+            goes: Goes::Profile,
+            settings: [
+                "Steam no encuentra ese perfil. Revisa el enlace.",
+                "Steam cannot find that profile. Check the link.",
+            ],
+        },
+        Situation {
+            happen: |app| app.stop_with(library::Error::OtherAccount.into(), false),
+            title: ["Es otra cuenta de Steam", "It is another Steam account"],
+            detail: [
+                "Esta biblioteca es de otra cuenta. No se cambió nada.",
+                "This library belongs to another account. Nothing changed.",
+            ],
+            button: ["Revisar la cuenta", "Check the account"],
+            goes: Goes::Profile,
+            settings: [
+                "Esta biblioteca es de otra cuenta de Steam. Pega el enlace de esa cuenta.",
+                "This library belongs to another Steam account. Paste the link to that account.",
+            ],
+        },
+        Situation {
+            happen: |app| app.stop_with(library::Error::AchievementsMissing.into(), false),
+            title: ["No se pudo guardar", "Could not save"],
+            detail: [
+                "Revisa que haya espacio en el disco.",
+                "Check that there is space on the disk.",
+            ],
+            button: RETRY,
+            goes: Goes::Sync,
+            settings: [
+                "Completoad no pudo guardar en tu biblioteca. Revisa que haya espacio en el disco.",
+                "Completoad could not save to your library. Check that there is space on the disk.",
+            ],
+        },
+        Situation {
+            happen: |app| {
+                app.unlist_the_second_game();
+                app.stop_with(library::Error::AchievementsMissing.into(), true);
+            },
+            title: ["No se pudo guardar", "Could not save"],
+            detail: [
+                "Revisa que haya espacio en el disco. Faltan 2 juegos.",
+                "Check that there is space on the disk. 2 games to go.",
+            ],
+            button: CONTINUE,
+            goes: Goes::Continue,
+            settings: [
+                "Completoad no pudo guardar en tu biblioteca. Revisa que haya espacio en el disco.",
+                "Completoad could not save to your library. Check that there is space on the disk.",
+            ],
+        },
+        Situation {
+            happen: |app| {
+                app.sync_with(|steam| steam.answer("GetPlayerAchievements 2", 200, None, ""));
+            },
+            title: ["1 juego incompleto", "1 incomplete game"],
+            detail: [
+                "Steam no entregó todos sus logros.",
+                "Steam did not send all of their achievements.",
+            ],
+            button: RETRY,
+            goes: Goes::Sync,
+            settings: [
+                "1 juego llegó incompleto y se quedó como estaba. Sincroniza otra vez para \
+                 reintentar.",
+                "1 game arrived incomplete and was left as it was. Sync again to retry it.",
+            ],
+        },
+    ]
+}
+
+#[gpui::test]
+fn each_situation_has_its_notice_and_a_way_out(cx: &mut TestAppContext) {
+    for situation in situations() {
+        for (language, tag) in TAGS.into_iter().enumerate() {
+            let title = situation.title[language];
+            println!("{tag}: {title}");
+            let mut app = App::synced(tag, cx);
+            (situation.happen)(&mut app);
+            app.sees(&[title, situation.detail[language]]);
+            let game = ["Pond Racer, 1 de 2", "Pond Racer, 1 of 2"][language];
+            assert!(app.shown().iter().any(|text| text.starts_with(game)));
+
+            app.click("menu-settings");
+            app.sees(&[title, situation.settings[language]]);
+            if matches!(situation.goes, Goes::Nowhere) {
+                app.cx.run_until_parked_with_frame();
+                assert_eq!(app.cx.debug_bounds("notice-button"), None);
+                continue;
+            }
+            app.sees(&[situation.button[language]]);
+            app.check_button(situation.goes, language, situation.settings[language]);
+        }
+    }
+}
+
+impl App {
+    #[track_caller]
+    fn check_button(&mut self, goes: Goes, language: usize, problem: &str) {
+        self.click("menu-shelf");
+        self.steam.calls();
+        self.click("notice-button");
+        let calls = self.steam.calls();
+        let opened = |app: &App| app.cx.platform().opened_url();
+        match goes {
+            Goes::Nowhere => unreachable!(),
+            Goes::Sync => assert_eq!(calls[0], "GetOwnedGames"),
+            Goes::Continue => {
+                assert!(!calls.is_empty());
+                assert!(!calls.contains(&"GetOwnedGames".to_owned()), "{calls:?}");
+            }
+            Goes::KeyForm => {
+                self.sees(&[["Clave nueva de Steam", "New Steam key"][language]]);
+                self.cx.simulate_input("abc");
+                assert_eq!(self.new_key(), "abc", "the cursor is in the field");
+            }
+            Goes::Privacy => {
+                self.sees(&[[
+                    "Cuando lo cambies, vuelve aquí y sincroniza.",
+                    "Once you change it, come back here and sync.",
+                ][language]]);
+                self.click("open-privacy");
+                let page = "https://steamcommunity.com/my/edit/settings";
+                assert_eq!(opened(self).as_deref(), Some(page));
+            }
+            Goes::Profile => {
+                self.sees(&[
+                    ["Conecta tu Steam", "Connect your Steam"][language],
+                    problem,
+                ]);
+                let link = format!("https://steamcommunity.com/profiles/{ACCOUNT}");
+                assert_eq!(self.fields(), (String::new(), link));
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn a_notice_stays_until_the_next_sync(cx: &mut TestAppContext) {
+    let rejected = "Steam rejected your key";
+    let mut app = App::synced("en", cx);
+    app.sync_with(|steam| steam.answer("GetOwnedGames", 401, None, "<html></html>"));
+    app.sees(&[rejected]);
+    for button in [
+        "menu-settings",
+        "change-key",
+        "close-key-form",
+        "menu-shelf",
+    ] {
+        app.click(button);
+        app.sees(&[rejected]);
+    }
+
+    let games = FakeSteam::with_two_games();
+    let answers = std::mem::take(&mut *games.answers.lock().unwrap());
+    *app.steam.answers.lock().unwrap() = answers;
+    app.click("menu-sync");
+    app.does_not_see(&[rejected]);
+    app.sees(&BOTH_GAMES);
+}
+
+#[gpui::test]
+fn there_is_only_one_notice_and_the_error_goes_first(cx: &mut TestAppContext) {
+    let incomplete = "1 incomplete game";
+    let left = "1 of 2 games to go";
+    let in_settings = "1 game arrived incomplete and was left as it was. Sync again to retry it.";
+    let mut app = App::synced("en", cx);
+    let one_incomplete = |steam: &FakeSteam| steam.answer("GetPlayerAchievements 2", 200, None, "");
+    app.sync_with(one_incomplete);
+    app.sees(&[incomplete, "Pond Racer, 1 of 2, Not updated"]);
+    assert_eq!(
+        app.buttons(),
+        ["Shelf", "Try again", "Hide", "Sync", "Settings"]
+    );
+
+    let games = app.steam.answers.lock().unwrap()["GetOwnedGames"].clone();
+    app.sync_with(|steam| steam.fail("GetOwnedGames", Failure::Offline));
+    app.sees(&["No internet"]);
+    app.does_not_see(&[incomplete, left]);
+
+    app.steam
+        .answers
+        .lock()
+        .unwrap()
+        .insert("GetOwnedGames".to_owned(), games);
+    app.sync_with(one_incomplete);
+    app.sees(&[incomplete]);
+
+    // It is hidden until another sync leaves some. Settings still says it.
+    app.click("notice-hide");
+    app.does_not_see(&[incomplete]);
+    app.click("menu-settings");
+    app.does_not_see(&[incomplete]);
+    app.sees(&[in_settings]);
+    app.sync_with(one_incomplete);
+    app.sees(&[incomplete]);
+}
+
+/// What the system has can also not be a key.
+#[gpui::test]
+fn a_key_that_cannot_be_read_does_not_look_like_no_key(cx: &mut TestAppContext) {
+    let unreadable = "Your key could not be read";
+    let mut app = App::open(cx, Some("not a key"), |library| {
+        library
+            .start_sync(Store::Steam, ACCOUNT, &listed(2))
+            .unwrap();
+    });
+    // It goes before the games that are left, which cannot be brought without a key.
+    app.sees(&[unreadable]);
+    app.does_not_see(&[START, "2 of 2 games to go", "Connect a store"]);
+
+    // The system can let the app read it later.
+    app.click("menu-sync");
+    app.sees(&[unreadable]);
+    assert!(app.steam.calls().is_empty());
+    app.cx
+        .update(|_, cx| cx.write_credentials(CREDENTIAL, ACCOUNT, KEY.as_bytes()))
+        .detach();
+    app.click("menu-sync");
+    app.sees(&BOTH_GAMES);
+    app.does_not_see(&[unreadable]);
+
+    // A library that never had an account has nothing to update.
+    let mut app = App::open(cx, Some("not a key"), |_| {});
+    app.sees(&[START, "Connect a store"]);
+    app.does_not_see(&[unreadable]);
+}
+
+/// Everything in the menu, one after the other.
+#[gpui::test]
+fn the_keyboard_reaches_the_whole_menu(cx: &mut TestAppContext) {
+    let mut app = App::synced("en", cx);
+    app.sync_with(|steam| steam.answer("GetPlayerAchievements 2", 200, None, ""));
+
+    // Shelf, Try again.
+    app.cx.simulate_keystrokes("tab tab enter");
+    assert_eq!(app.steam.calls()[0], "GetOwnedGames");
+    // The one that started it is not there anymore, so it starts again: Shelf, Try again, Hide,
+    // Sync, Settings.
+    app.cx.simulate_keystrokes("tab tab tab tab tab enter");
+    app.sees(&["Stores"]);
+    // Change key.
+    app.cx.simulate_keystrokes("tab enter");
+    app.sees(&["New Steam key"]);
+    // Paste, Save, Cancel.
+    app.cx.simulate_keystrokes("tab tab enter");
+    app.does_not_see(&["New Steam key"]);
+    // Shelf, Try again, Hide.
+    app.cx.simulate_keystrokes("tab enter tab tab enter");
+    app.does_not_see(&["Stores", "1 incomplete game"]);
+    app.sees(&["Pond Racer, 1 of 2, Not updated"]);
+}

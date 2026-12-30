@@ -7,9 +7,10 @@ use std::{
     path::{self, Path, PathBuf},
 };
 
-use completoad_core::library::{self, Library};
-
-use crate::home::Overview;
+use completoad_core::{
+    library::{self, Library, Store, SyncState},
+    shelf::Shelf,
+};
 
 /// The folder in the data folder of the system. A build under development has its own, because it
 /// can leave the library in a version that the released app does not open.
@@ -27,6 +28,21 @@ pub enum Problem {
     /// A newer version of the app has already used it.
     TooNew,
     Unavailable,
+}
+
+/// What the window shows of the library.
+pub struct Contents {
+    pub shelf: Shelf,
+    pub last_sync: SyncState,
+}
+
+impl Contents {
+    pub fn read(library: &Library) -> Result<Self, library::Error> {
+        Ok(Self {
+            shelf: Shelf::read(library)?,
+            last_sync: library.sync_state(Store::Steam)?,
+        })
+    }
 }
 
 /// `COMPLETOAD_DATA_DIR` replaces the folder where the app keeps its data.
@@ -48,7 +64,7 @@ pub fn credential(folder: Option<&Path>) -> String {
 }
 
 /// Opens the library of a folder, which is `None` if the system does not say where it is.
-pub fn open_library(folder: Option<&Path>) -> Result<(Library, Overview), Problem> {
+pub fn open_library(folder: Option<&Path>) -> Result<(Library, Contents), Problem> {
     open(folder).map_err(|error| {
         eprintln!("Could not open the library: {error}");
         match error.downcast_ref() {
@@ -58,12 +74,12 @@ pub fn open_library(folder: Option<&Path>) -> Result<(Library, Overview), Proble
     })
 }
 
-fn open(folder: Option<&Path>) -> Result<(Library, Overview), Box<dyn Error>> {
+fn open(folder: Option<&Path>) -> Result<(Library, Contents), Box<dyn Error>> {
     let folder = folder.ok_or("the system does not say where to keep the data of an app")?;
     fs::create_dir_all(folder)?;
     let library = Library::open(&folder.join(LIBRARY_FILE))?;
-    let overview = Overview::read(&library)?;
-    Ok((library, overview))
+    let contents = Contents::read(&library)?;
+    Ok((library, contents))
 }
 
 #[cfg(test)]
@@ -118,7 +134,7 @@ mod tests {
 
         let (_home, mut cx) = home::tests::open(cx, library, Some(folder), Arc::new(NoSteam));
         let shown = home::tests::shown(&mut cx);
-        let title = Texts::for_tag("en").get(TextId::ConnectTitle);
+        let title = Texts::for_tag("en").get(TextId::EmptyConnectTitle);
         assert!(shown.contains(&title), "{shown:?}");
     }
 

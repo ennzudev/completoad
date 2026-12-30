@@ -81,6 +81,9 @@ pub struct TextField {
     /// What a screen reader calls it.
     label: SharedString,
     text: String,
+    /// What it shows while it is empty.
+    hint: Option<SharedString>,
+    height: Pixels,
     /// Shows dots, and does not let anyone copy it.
     secret: bool,
     enabled: bool,
@@ -114,6 +117,8 @@ impl TextField {
             focus_handle: cx.focus_handle().tab_stop(true),
             label: label.into(),
             text: String::new(),
+            hint: None,
+            height: px(40.),
             secret: false,
             enabled: true,
             invalid: false,
@@ -129,6 +134,15 @@ impl TextField {
         Self {
             secret: true,
             ..Self::new(label, cx)
+        }
+    }
+
+    /// A shorter one, that says what goes in it.
+    pub fn in_settings(self, hint: impl Into<SharedString>) -> Self {
+        Self {
+            hint: Some(hint.into()),
+            height: px(34.),
+            ..self
         }
     }
 
@@ -633,16 +647,31 @@ impl Render for TextField {
             })
             .aria_label(self.label.clone())
             .aria_value(self.shown())
+            .when_some(self.hint.clone(), |field, hint| {
+                field.aria_placeholder(hint)
+            })
             .aria_disabled(!self.enabled)
             .flex()
             .items_center()
             .w_full()
-            .h(px(40.))
+            .relative()
+            .h(self.height)
             .px(px(12.))
             .border_1()
             .border_color(border)
             .rounded(px(6.))
             .bg(colors.background)
+            .children(
+                (self.hint.clone())
+                    .filter(|_| self.text.is_empty())
+                    .map(|hint| {
+                        div()
+                            .absolute()
+                            .pl(px(1.))
+                            .text_color(colors.muted)
+                            .child(hint)
+                    }),
+            )
             .child(Line { field: cx.entity() })
             .when(!self.enabled, |field| field.text_color(colors.muted))
             .when(self.enabled, |field| {

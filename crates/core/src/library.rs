@@ -165,7 +165,7 @@ pub struct ListedGame {
 }
 
 /// What the library knows about the sync of a store.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncState {
     /// What the store calls the account that the games are from. `None` before the first sync.
     pub account: Option<String>,

@@ -1,0 +1,485 @@
+//! The shelf: every game with its cover, in the sections that the core decides.
+
+#[cfg(test)]
+mod tests;
+
+use std::{collections::HashMap, rc::Rc};
+
+use completoad_core::{
+    i18n::{TextId, Texts},
+    library::Store,
+    shelf::{Note, Section, SectionKind, Shelf, ShelfGame},
+    steam::Finished,
+};
+use gpui::{
+    AnyElement, Context, Div, ElementId, FontWeight, ListAlignment, ListOffset, ListState, Pixels,
+    Rgba, Role, SharedString, Window, div, list, prelude::*, px, relative, rgb,
+};
+
+use crate::{
+    brand,
+    colors::Colors,
+    scrollbar::{Grab, scrollbar},
+};
+
+/// The space at each side of the games.
+const SIDE: f32 = 36.;
+/// The space after a section.
+const AFTER_SECTION: f32 = 44.;
+/// How far the arrows go.
+const STEP: Pixels = px(60.);
+
+/// The colors behind the name of a game without a cover.
+const NO_COVER: [u32; 6] = [0x2c6e63, 0x7a4a1d, 0x5a3f8f, 0x8f3350, 0x2d5c8f, 0x4d6b1f];
+
+pub struct ShelfView {
+    texts: Rc<Texts>,
+    shelf: Shelf,
+    rows: Vec<Row>,
+    /// The width that the rows were made for.
+    width: f32,
+    list: ListState,
+    held: Option<Held>,
+    grab: Grab,
+}
+
+/// Something that the list draws as a whole.
+#[derive(Clone, Debug, PartialEq)]
+enum Row {
+    Heading {
+        kind: SectionKind,
+        games: u32,
+    },
+    Games {
+        kind: SectionKind,
+        games: Vec<ShelfGame>,
+        /// Whether the section ends here.
+        last: bool,
+    },
+}
+
+/// Something that keeps its place while the rows change.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Place {
+    Heading(SectionKind),
+    /// A game that goes to another section is no longer in its place.
+    Game(SectionKind, Store, String),
+}
+
+/// What the person was looking at. The view follows it, so that nothing jumps when a game arrives.
+struct Held {
+    place: Place,
+    /// Where the list was left. If it is somewhere else, the person moved it.
+    top: ListOffset,
+}
+
+/// The ways to move the shelf with the keyboard.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Move {
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Start,
+    End,
+}
+
+/// How the games of a section are arranged.
+#[derive(Clone, Copy)]
+struct Grid {
+    columns: usize,
+    /// The width of each cover.
+    cover: f32,
+    /// The space between two covers.
+    gap: f32,
+    /// The space between two rows.
+    below: f32,
+    big: bool,
+}
+
+impl Grid {
+    /// The games to finish are bigger. There are as many columns as fit with their smallest width.
+    fn new(kind: SectionKind, width: f32) -> Self {
+        let big = kind == SectionKind::ToFinish;
+        let (smallest, gap, below) = if big {
+            (168., 22., 28.)
+        } else {
+            (112., 18., 22.)
+        };
+        let columns = ((width + gap) / (smallest + gap)).floor().max(1.);
+        Self {
+            columns: columns as usize,
+            cover: (width - gap * (columns - 1.)) / columns,
+            gap,
+            below,
+            big,
+        }
+    }
+
+    /// About how tall a row is. It is taller if some name takes two lines.
+    fn height(&self) -> f32 {
+        let texts = if self.big { 65. } else { 26. };
+        self.cover * 1.5 + texts + self.below
+    }
+}
+
+impl Row {
+    /// Everything that is in the row and can be followed.
+    fn places(&self) -> Vec<Place> {
+        match self {
+            Self::Heading { kind, .. } => vec![Place::Heading(*kind)],
+            Self::Games { kind, games, .. } => games
+                .iter()
+                .map(|game| Place::Game(*kind, game.store, game.store_id.clone()))
+                .collect(),
+        }
+    }
+
+    fn height(&self, width: f32) -> f32 {
+        match self {
+            Self::Heading { .. } => 36.,
+            Self::Games { kind, last, .. } => {
+                let grid = Grid::new(*kind, width);
+                let more = if *last {
+                    AFTER_SECTION - grid.below
+                } else {
+                    0.
+                };
+                grid.height() + more
+            }
+        }
+    }
+}
+
+fn rows(sections: Vec<Section>, width: f32) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for Section { kind, games } in sections {
+        rows.push(Row::Heading {
+            kind,
+            games: u32::try_from(games.len()).unwrap_or(u32::MAX),
+        });
+        let columns = Grid::new(kind, width).columns;
+        let in_rows = games.chunks(columns);
+        let last = in_rows.len() - 1;
+        rows.extend(in_rows.enumerate().map(|(index, games)| Row::Games {
+            kind,
+            games: games.to_vec(),
+            last: index == last,
+        }));
+    }
+    rows
+}
+
+impl ShelfView {
+    pub fn new(texts: Rc<Texts>) -> Self {
+        Self {
+            texts,
+            shelf: Shelf::default(),
+            rows: Vec::new(),
+            width: 0.,
+            list: ListState::new(0, ListAlignment::Top, px(0.)),
+            held: None,
+            grab: Grab::default(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.shelf.is_empty()
+    }
+
+    /// Shows what the library has.
+    pub fn set(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
+        self.shelf = shelf;
+        self.arrange();
+        cx.notify();
+    }
+
+    /// Shows a game that a sync just finished with.
+    pub fn update(&mut self, finished: Finished, cx: &mut Context<Self>) {
+        self.shelf.update(finished);
+        self.arrange();
+        cx.notify();
+    }
+
+    pub fn scroll(&mut self, to: Move, cx: &mut Context<Self>) {
+        let page = self.list.viewport_bounds().size.height * 0.9;
+        match to {
+            Move::Up => self.list.scroll_by(-STEP),
+            Move::Down => self.list.scroll_by(STEP),
+            Move::PageUp => self.list.scroll_by(-page),
+            Move::PageDown => self.list.scroll_by(page),
+            Move::Start => self.list.scroll_to(ListOffset::default()),
+            Move::End => self.list.scroll_to_end(),
+        }
+        cx.notify();
+    }
+
+    /// Makes the rows for another width.
+    fn fit(&mut self, width: f32) {
+        if self.width == width {
+            return;
+        }
+        let columns = |width| {
+            [SectionKind::ToFinish, SectionKind::Completed]
+                .map(|kind| Grid::new(kind, width).columns)
+        };
+        let same_columns = columns(self.width) == columns(width);
+        self.width = width;
+        if !same_columns {
+            self.arrange();
+        }
+    }
+
+    /// Makes the rows again. The list only forgets the ones that changed, and the person keeps
+    /// looking at the same games.
+    fn arrange(&mut self) {
+        let rows = rows(self.shelf.sections(), self.width);
+        let same = |(old, new): &(&Row, &Row)| old == new;
+        let before = self.rows.iter().zip(&rows).take_while(same).count();
+        let shortest = self.rows.len().min(rows.len());
+        let after = (self.rows.iter().rev().zip(rows.iter().rev()))
+            .take(shortest - before)
+            .take_while(same)
+            .count();
+        let (old, new) = (before..self.rows.len() - after, rows.len() - after - before);
+        if old.is_empty() && new == 0 {
+            return;
+        }
+
+        let top = self.list.logical_scroll_top();
+        let held = self.find_held(top, &rows);
+        if before + after == 0 {
+            // The bar needs to know how tall the rows are before they are drawn.
+            let height: f32 = rows.iter().map(|row| row.height(self.width)).sum();
+            let average = px(height / rows.len().max(1) as f32);
+            self.list.reset_with_uniform_height(rows.len(), average);
+        } else {
+            self.list.splice(old, new);
+        }
+        self.rows = rows;
+        self.held = match held {
+            Some((place, row)) => {
+                self.list.scroll_to(ListOffset {
+                    item_ix: row,
+                    ..top
+                });
+                Some(Held {
+                    place,
+                    top: self.list.logical_scroll_top(),
+                })
+            }
+            None => {
+                self.list.scroll_to(ListOffset::default());
+                None
+            }
+        };
+    }
+
+    /// What the person is looking at, and the row where it goes. It is `None` at the start, which
+    /// stays at the start.
+    fn find_held(&self, top: ListOffset, rows: &[Row]) -> Option<(Place, usize)> {
+        if top.item_ix == 0 && top.offset_in_item <= px(0.) {
+            return None;
+        }
+        let new: HashMap<Place, usize> = rows
+            .iter()
+            .enumerate()
+            .flat_map(|(index, row)| row.places().into_iter().map(move |place| (place, index)))
+            .collect();
+        let held = self.held.as_ref().filter(|held| {
+            held.top.item_ix == top.item_ix && held.top.offset_in_item == top.offset_in_item
+        });
+        let places = self.rows[top.item_ix.min(self.rows.len())..]
+            .iter()
+            .flat_map(Row::places);
+        // If it is no longer there, the next one that still is.
+        places
+            .skip_while(|place| held.is_some_and(|held| held.place != *place))
+            .find_map(|place| Some((new.get(&place).copied()?, place)))
+            .map(|(row, place)| (place, row))
+            // They all left, so the end is what is closest.
+            .or_else(|| Some((rows.last()?.places().pop()?, rows.len() - 1)))
+    }
+
+    fn row(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let colors = Colors::of(cx);
+        let Some(row) = self.rows.get(index) else {
+            return div().into_any_element();
+        };
+        let above = if index == 0 { 4. } else { 0. };
+        let row = match row {
+            Row::Heading { kind, games } => self.heading(*kind, *games, &colors).into_any_element(),
+            Row::Games { kind, games, last } => {
+                let grid = Grid::new(*kind, self.width);
+                let below = if *last { AFTER_SECTION } else { grid.below };
+                let games = games.iter().map(|game| self.game(game, grid, &colors));
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(grid.gap))
+                    .pb(px(below))
+                    .children(games)
+                    .into_any_element()
+            }
+        };
+        div()
+            .px(px(SIDE))
+            .pt(px(above))
+            .child(row)
+            .into_any_element()
+    }
+
+    fn heading(&self, kind: SectionKind, games: u32, colors: &Colors) -> impl IntoElement {
+        let (id, title) = match kind {
+            SectionKind::ToFinish => ("to-finish", TextId::ShelfToFinish),
+            SectionKind::Completed => ("completed", TextId::ShelfCompleted),
+            SectionKind::NotStarted => ("not-started", TextId::ShelfNotStarted),
+            SectionKind::NoAchievements => ("no-achievements", TextId::ShelfNoAchievements),
+        };
+        let (title, games) = (self.texts.get(title), self.texts.number(games));
+        div()
+            .id(id)
+            .role(Role::Heading)
+            .aria_level(1)
+            .aria_label(format!("{title} {games}"))
+            .flex()
+            .gap(px(6.))
+            .pb(px(14.))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(div().text_color(colors.muted).child(games))
+    }
+
+    /// A game, which is a single thing for a screen reader.
+    fn game(&self, game: &ShelfGame, grid: Grid, colors: &Colors) -> impl IntoElement {
+        let progress = game.progress.map(|(unlocked, total)| {
+            let text = self.texts.get(TextId::GameProgress { unlocked, total });
+            (text, unlocked as f32 / total as f32)
+        });
+        let note = game.note.map(|note| {
+            self.texts.get(match note {
+                Note::LeftLibrary => TextId::GameLeftLibrary,
+                Note::NotUpdated => TextId::GameNotUpdated,
+                Note::NotBroughtIn => TextId::GameNoAchievementsYet,
+            })
+        });
+        let said = [
+            Some(&game.name),
+            progress.as_ref().map(|(text, _)| text),
+            note.as_ref(),
+        ];
+        let said: Vec<&str> = said.into_iter().flatten().map(String::as_str).collect();
+        let said = said.join(", ");
+
+        let line = |text: String| {
+            div()
+                .mt(px(3.))
+                .text_size(px(14.))
+                .text_color(colors.muted)
+                .child(text)
+        };
+        let name = div()
+            .line_height(relative(1.3))
+            .map(|name| {
+                if grid.big {
+                    name.mt(px(10.)).font_weight(FontWeight::SEMIBOLD)
+                } else {
+                    name.mt(px(8.))
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::MEDIUM)
+                }
+            })
+            .child(game.name.clone());
+        // In the other sections the title already says how the games are.
+        let progress = progress.filter(|_| grid.big).map(|(text, done)| {
+            div()
+                .child(progress_bar(done, colors.line, colors.progress).mt(px(8.)))
+                .child(line(text))
+        });
+        div()
+            .id(element_id(game))
+            .role(Role::ListItem)
+            .aria_label(said)
+            .flex_none()
+            .w(px(grid.cover))
+            .child(cover(game, grid.cover))
+            .child(name)
+            .children(progress)
+            .children(note.map(line))
+    }
+}
+
+/// A thin bar with a part that is already done, from 0 to 1.
+pub fn progress_bar(done: f32, empty: Rgba, full: Rgba) -> Div {
+    div()
+        .h(px(4.))
+        .rounded(px(2.))
+        .overflow_hidden()
+        .bg(empty)
+        .child(div().h_full().w(relative(done)).bg(full))
+}
+
+fn element_id(game: &ShelfGame) -> ElementId {
+    let store = match game.store {
+        Store::Steam => "steam",
+        Store::Xbox => "xbox",
+    };
+    ElementId::Name(SharedString::from(format!("{store}-{}", game.store_id)))
+}
+
+fn cover(game: &ShelfGame, width: f32) -> Div {
+    let left = game.note == Some(Note::LeftLibrary);
+    div()
+        .w(px(width))
+        .h(px(width * 1.5))
+        .rounded(px(6.))
+        .overflow_hidden()
+        .when(left, |cover| cover.opacity(0.42))
+        .child(no_cover(game, width, left))
+}
+
+/// The name of a game over a color, which is always the same one for the same game.
+fn no_cover(game: &ShelfGame, width: f32, gray: bool) -> Div {
+    let color = rgb(color_of(&game.store_id));
+    let color = if gray {
+        gpui::Hsla::from(color).grayscale()
+    } else {
+        color.into()
+    };
+    div()
+        .size_full()
+        .flex()
+        .items_end()
+        .p(px(width * 0.09))
+        .rounded(px(6.))
+        .bg(color)
+        .text_color(gpui::white())
+        .font_family(brand::TITLE_FONT)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(width * 0.15))
+        .line_height(relative(1.1))
+        .child(div().min_w_0().child(game.name.clone()))
+}
+
+fn color_of(store_id: &str) -> u32 {
+    let sum: u32 = store_id.bytes().map(u32::from).sum();
+    NO_COVER[sum as usize % NO_COVER.len()]
+}
+
+impl Render for ShelfView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = window.viewport_size().width - crate::home::MENU_WIDTH;
+        self.fit((f32::from(width) - 2. * SIDE).max(1.));
+        let colors = Colors::of(cx);
+        div()
+            .size_full()
+            .relative()
+            .child(
+                list(
+                    self.list.clone(),
+                    cx.processor(|shelf, index, _, cx| shelf.row(index, cx)),
+                )
+                .size_full(),
+            )
+            .child(scrollbar(&self.list, &self.grab, colors.line))
+    }
+}

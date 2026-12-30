@@ -6,6 +6,8 @@ mod brand;
 mod colors;
 mod data;
 mod home;
+mod scrollbar;
+mod shelf;
 mod text_field;
 mod title_bar;
 

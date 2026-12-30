@@ -39,19 +39,20 @@ languages! {
 }
 
 macro_rules! text_ids {
-    ($($id:ident $({ $($variable:ident),+ })? => $key:literal,)+) => {
+    ($($id:ident $({ $($variable:ident $(: $type:ident)?),+ })? => $key:literal,)+) => {
         /// A text of the app. Each one is a message in the files of `locales/`, and its fields are
-        /// the variables that the message can use.
+        /// the variables that the message can use. They are numbers, except for the ones that say
+        /// something else.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum TextId {
-            $($id $({ $($variable: u32),+ })?,)+
+            $($id $({ $($variable: text_ids!(@type $($type)?)),+ })?,)+
         }
 
         impl TextId {
             /// Every text, with the same number in all of its variables.
             #[cfg(test)]
             fn all(number: u32) -> Vec<TextId> {
-                vec![$(TextId::$id $({ $($variable: number),+ })?,)+]
+                vec![$(TextId::$id $({ $($variable: number.into()),+ })?,)+]
             }
 
             fn key(self) -> &'static str {
@@ -60,15 +61,33 @@ macro_rules! text_ids {
                 }
             }
 
-            fn variables(self) -> Vec<(&'static str, u32)> {
+            fn variables(self) -> Vec<(&'static str, FluentValue<'static>)> {
                 match self {
                     $(TextId::$id $({ $($variable),+ })? => {
-                        vec![$($((stringify!($variable), $variable)),+)?]
+                        vec![$($((stringify!($variable), $variable.into())),+)?]
                     })+
                 }
             }
         }
     };
+    (@type) => { u32 };
+    (@type $type:ident) => { $type };
+}
+
+/// How long something takes, in seconds. A text shows it in minutes and seconds, such as `0:30`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Time(pub u32);
+
+impl From<u32> for Time {
+    fn from(seconds: u32) -> Self {
+        Self(seconds)
+    }
+}
+
+impl From<Time> for FluentValue<'_> {
+    fn from(Time(seconds): Time) -> Self {
+        format!("{}:{:02}", seconds / 60, seconds % 60).into()
+    }
 }
 
 text_ids! {
@@ -93,15 +112,58 @@ text_ids! {
     ConnectSubmit => "connect-submit",
     ConnectChecking => "connect-checking",
 
-    ImportTitle => "import-title",
-    ImportProgress { done, total } => "import-progress",
-    ImportNote => "import-note",
-    ImportPause { seconds } => "import-pause",
+    MenuShelf => "menu-shelf",
+    MenuSettings => "menu-settings",
+    MenuSyncing => "menu-syncing",
+    MenuConnectStore => "menu-connect-store",
 
-    ReadyTitle => "ready-title",
-    ReadyGames { count } => "ready-games",
-    ReadyCompleted { count } => "ready-completed",
-    ReadyAchievements { count } => "ready-achievements",
+    ShelfToFinish => "shelf-to-finish",
+    ShelfCompleted => "shelf-completed",
+    ShelfNotStarted => "shelf-not-started",
+    ShelfNoAchievements => "shelf-no-achievements",
+    GameProgress { unlocked, total } => "game-progress",
+    GameLeftLibrary => "game-left-library",
+    GameNotUpdated => "game-not-updated",
+    GameNoAchievementsYet => "game-no-achievements-yet",
+    EmptyConnectTitle => "empty-connect-title",
+    EmptyConnect => "empty-connect",
+
+    ImportTitle => "import-title",
+    NoticeImporting { done, total } => "notice-importing",
+    NoticeLeftTitle { left, total } => "notice-left-title",
+    NoticePause { time: Time } => "notice-pause",
+    NoticeConnectionLost => "notice-connection-lost",
+    NoticeSteamDown => "notice-steam-down",
+    NoticeSteamDownTitle => "notice-steam-down-title",
+    NoticeBusy => "notice-busy",
+    NoticeLeftReopen => "notice-left-reopen",
+    NoticeOfflineTitle => "notice-offline-title",
+    NoticeOffline => "notice-offline",
+    NoticeKeyRejectedTitle => "notice-key-rejected-title",
+    NoticeKeyRejected => "notice-key-rejected",
+    NoticeKeyUnreadableTitle => "notice-key-unreadable-title",
+    NoticeKeyUnreadable => "notice-key-unreadable",
+    NoticePrivateTitle => "notice-private-title",
+    NoticePrivate => "notice-private",
+    NoticeProfileTitle => "notice-profile-title",
+    NoticeProfile => "notice-profile",
+    NoticeOtherAccountTitle => "notice-other-account-title",
+    NoticeOtherAccount => "notice-other-account",
+    NoticeNotSavedTitle => "notice-not-saved-title",
+    NoticeNotSaved => "notice-not-saved",
+    NoticeNotSavedLeft { count } => "notice-not-saved-left",
+    NoticeIncompleteTitle { count } => "notice-incomplete-title",
+    NoticeIncomplete => "notice-incomplete",
+
+    SettingsStores => "settings-stores",
+    StoreSteam => "store-steam",
+    StoreConnected => "store-connected",
+    StoreNotConnected => "store-not-connected",
+    SettingsNewKey => "settings-new-key",
+    SettingsKeyHint => "settings-key-hint",
+    SettingsPrivateNext => "settings-private-next",
+
+    ImportPause { seconds } => "import-pause",
     GamesLeft { count } => "games-left",
     GamesIncomplete { count } => "games-incomplete",
 
@@ -110,6 +172,16 @@ text_ids! {
     ButtonChangeKey => "button-change-key",
     ButtonRetry => "button-retry",
     ButtonContinue => "button-continue",
+    ButtonConnectSteam => "button-connect-steam",
+    ButtonConnect => "button-connect",
+    ButtonPasteKey => "button-paste-key",
+    ButtonSeeHow => "button-see-how",
+    ButtonCheckProfile => "button-check-profile",
+    ButtonCheckAccount => "button-check-account",
+    ButtonHide => "button-hide",
+    ButtonSave => "button-save",
+    ButtonGetKey => "button-get-key",
+    ButtonOpenPrivacy => "button-open-privacy",
     ButtonOpenAgain => "button-open-again",
     ButtonOpenFolder => "button-open-folder",
     ButtonDownload => "button-download",
@@ -120,7 +192,6 @@ text_ids! {
     WindowRestore => "window-restore",
 
     NoticeError => "notice-error",
-    NoticeWarning => "notice-warning",
     NoticeWait => "notice-wait",
 
     ProblemKeyMalformed => "problem-key-malformed",
@@ -128,6 +199,7 @@ text_ids! {
     ProblemProfileNotFound => "problem-profile-not-found",
     ProblemOtherAccount => "problem-other-account",
     ProblemKeyRejected => "problem-key-rejected",
+    ProblemKeyUnreadable => "problem-key-unreadable",
     ProblemProfilePrivate => "problem-profile-private",
     ProblemOffline => "problem-offline",
     ProblemOfflineLeft { count } => "problem-offline-left",
@@ -209,8 +281,8 @@ fn load(language: &Language) -> Result<FluentBundle<FluentResource>, String> {
         .parse()
         .map_err(|error| format!("`{}` is not a language tag: {error}", language.tag))?;
     let mut bundle = FluentBundle::new(vec![tag]);
-    // The variables are all numbers, so they need no marks to keep them apart from text that is
-    // written in the other direction.
+    // The variables are all numbers and times, so they need no marks to keep them apart from text
+    // that is written in the other direction.
     bundle.set_use_isolating(false);
     (language.group_thousands)(&mut bundle);
     bundle
@@ -390,8 +462,24 @@ mod tests {
             differs(|count| TextId::ProblemOfflineLeft { count });
             differs(|count| TextId::ProblemSteamDownLeft { count });
             differs(|count| TextId::GamesIncomplete { count });
-            differs(|count| TextId::ReadyGames { count });
-            differs(|count| TextId::ReadyAchievements { count });
+            differs(|count| TextId::NoticeNotSavedLeft { count });
+            differs(|count| TextId::NoticeIncompleteTitle { count });
+            differs(|count| TextId::NoticeLeftTitle {
+                left: count,
+                total: count,
+            });
+        }
+    }
+
+    #[test]
+    fn a_time_is_in_minutes_and_seconds() {
+        for tag in ["en", "es"] {
+            let texts = Texts::for_tag(tag);
+            for (seconds, expected) in [(5, "0:05"), (30, "0:30"), (60, "1:00"), (605, "10:05")] {
+                let time = Time(seconds);
+                let text = texts.get(TextId::NoticePause { time });
+                assert!(text.contains(expected), "{expected}: {text}");
+            }
         }
     }
 

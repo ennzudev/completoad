@@ -20,8 +20,6 @@ pub struct Colors {
     pub progress: Rgba,
     pub error: Rgba,
     pub error_background: Rgba,
-    pub warning: Rgba,
-    pub warning_background: Rgba,
     pub steam: Rgba,
 }
 
@@ -47,8 +45,6 @@ impl Colors {
                 progress: rgb(0x1f7a3d),
                 error: rgb(0xb8234f),
                 error_background: rgb(0xfdeef2),
-                warning: rgb(0x7a3fc4),
-                warning_background: rgb(0xf4edfb),
                 steam: rgb(0x0b74a8),
             },
             WindowAppearance::Dark | WindowAppearance::VibrantDark => Self {
@@ -64,8 +60,6 @@ impl Colors {
                 progress: rgb(0xb4e03a),
                 error: rgb(0xff9db3),
                 error_background: rgb(0x3a1a26),
-                warning: rgb(0xcfb0ff),
-                warning_background: rgb(0x2a2040),
                 steam: rgb(0x6cc7f5),
             },
         }

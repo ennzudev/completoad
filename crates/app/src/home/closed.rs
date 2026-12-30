@@ -46,7 +46,8 @@ impl Home {
         }
     }
 
-    pub(super) fn closed(&self, closed: &Closed, colors: &Colors, cx: &mut Context<Self>) -> Div {
+    pub(super) fn closed(&self, closed: &Closed, cx: &mut Context<Self>) -> Div {
+        let colors = Colors::of(cx);
         let (title, detail) = match closed.problem {
             Problem::TooNew => (TextId::LibraryTooNew, TextId::LibraryTooNewDetail),
             Problem::Unavailable => (TextId::LibraryUnavailable, TextId::LibraryUnavailableDetail),
@@ -70,20 +71,11 @@ impl Home {
         let buttons = div().mt(px(10.)).flex().flex_wrap().gap(px(8.));
         let buttons = match closed.problem {
             Problem::TooNew => buttons
-                .child(self.button(Action::Download, Style::Main, colors, cx))
-                .child(self.button(Action::Quit, Style::Quiet, colors, cx)),
-            Problem::Unavailable => {
-                let open_again = if closed.opening {
-                    Style::Off
-                } else {
-                    Style::Main
-                };
-                buttons
-                    .child(self.button(Action::OpenAgain, open_again, colors, cx))
-                    .children(
-                        folder.map(|_| self.button(Action::OpenFolder, Style::Quiet, colors, cx)),
-                    )
-            }
+                .child(self.button(Action::Download, Style::Main, cx))
+                .child(self.button(Action::Quit, Style::Quiet, cx)),
+            Problem::Unavailable => buttons
+                .child(self.button(Action::OpenAgain, Style::Main, cx))
+                .children(folder.map(|_| self.button(Action::OpenFolder, Style::Quiet, cx))),
         };
         div()
             .size_full()
