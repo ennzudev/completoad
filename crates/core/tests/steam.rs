@@ -87,6 +87,17 @@ impl FakeSteam {
         self
     }
 
+    /// The list of its only game also says how many achievements there are in each group.
+    fn with_groups(mut self, groups: Value) -> Self {
+        let ids = self.games[0].achievements.iter().map(|(id, ..)| id);
+        let list: Vec<_> = ids.map(|id| json!({"internal_name": id})).collect();
+        let body = json!({"response": {"groups": groups, "achievements": list}});
+        self.instead = Some(Box::new(move |call, _, _| {
+            (call == "GetGameAchievements").then(|| Ok(ok(body.clone())))
+        }));
+        self
+    }
+
     /// Answers about every game as Steam does about some that have no achievements: it says that
     /// there is a list, and the list is not there.
     fn with_empty_lists(mut self, groups: Value, player: Value) -> Self {
@@ -598,6 +609,61 @@ fn an_empty_list_does_not_take_the_achievements_of_a_game() {
     folder.sync(&steam).unwrap();
     assert_eq!(folder.contents(), before);
     assert_eq!(folder.left(), (0, 2), "the third one never had any");
+}
+
+#[test]
+fn two_lists_that_are_cut_short_in_the_same_way_give_no_medal() {
+    let cut = |total: u32| {
+        FakeSteam::new([game(10, &[("a", true, LAST.0)])])
+            .with_groups(json!([{"total_achievements": total}]))
+    };
+    let folder = Folder::new();
+    folder.sync(&cut(10)).unwrap();
+    assert_eq!(folder.games(), []);
+    assert_eq!(folder.left(), (0, 1));
+
+    let folder = Folder::new();
+    let whole = [game(10, &[("a", true, LAST.0), ("b", false, 0)])];
+    folder.sync(&FakeSteam::new(whole)).unwrap();
+    let before = folder.contents();
+    folder.sync(&cut(2)).unwrap();
+    assert_eq!(folder.contents(), before);
+    assert_eq!(folder.left(), (0, 1));
+}
+
+#[test]
+fn a_list_is_complete_if_it_has_the_total_of_its_groups() {
+    let all = [
+        ("a", true, LAST.0),
+        ("b", true, EARLIER.0),
+        ("c", true, EARLIER.0),
+    ];
+    let total = |total: u32| json!({"total_achievements": total});
+    for (groups, complete) in [
+        (json!([total(3)]), true),
+        (json!([total(1), total(2)]), true),
+        (json!([total(3), total(0)]), true),
+        (json!([total(1), total(1)]), false),
+        (json!([total(2), total(2)]), false),
+        (json!([total(0)]), false),
+        // Without a total that it understands, it is enough that the two lists are the same.
+        (json!([total(1), {"groupid": 1}]), true),
+        (json!([total(1), {"total_achievements": null}]), true),
+        (json!([]), true),
+        (json!(null), true),
+    ] {
+        let folder = Folder::new();
+        let steam = FakeSteam::new([game(10, &all)]).with_groups(groups.clone());
+        folder.sync(&steam).unwrap();
+        let medals: Vec<_> = folder.games().iter().map(|game| game.medal).collect();
+        if complete {
+            assert_eq!(medals, [medal(DateSource::Store, LAST)], "{groups}");
+            assert_eq!(folder.left(), (0, 0), "{groups}");
+        } else {
+            assert_eq!(medals, [], "{groups}");
+            assert_eq!(folder.left(), (0, 1), "{groups}");
+        }
+    }
 }
 
 #[test]

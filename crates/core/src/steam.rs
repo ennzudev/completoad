@@ -275,8 +275,9 @@ impl<'a> Steam<'a> {
 
     /// Every achievement of a game, or `None` if there is no way to know that they are all there.
     ///
-    /// One call has the names and another one has which ones the person unlocked. Only when both
-    /// have the same achievements is it certain that neither was cut short.
+    /// One call has the names and another one has which ones the person unlocked. Both must have the
+    /// same achievements, and as many as Steam says that there are. If it does not say how many, it
+    /// is enough that both have the same ones.
     fn achievements(&self, account: &str, game: &str) -> Result<Option<Vec<Achievement>>, Error> {
         #[derive(Deserialize)]
         struct List {
@@ -331,16 +332,26 @@ impl<'a> Steam<'a> {
         let Ok(Envelope::<List> { response: list }) = call.read(&response) else {
             return Ok(None);
         };
-        // Some games without achievements, such as 407530, answer with an empty list instead of
-        // NO_ACHIEVEMENTS. It is only complete if their totals say so, and the person has none.
-        let total_is_zero = || {
-            let Ok(Envelope::<Totals> { response: list }) = call.read(&response) else {
-                return false;
-            };
-            let mut totals = list.groups.iter().map(|group| group.total_achievements);
-            !list.groups.is_empty() && totals.all(|total| total == 0)
+        // How many achievements Steam says that there are, if it says it in a way that this version
+        // understands.
+        let total: Option<u64> = match call.read(&response) {
+            Ok(Envelope::<Totals> { response }) if !response.groups.is_empty() => {
+                let groups = response.groups.iter();
+                Some(
+                    groups
+                        .map(|group| u64::from(group.total_achievements))
+                        .sum(),
+                )
+            }
+            _ => None,
         };
-        if list.achievements.is_empty() && !total_is_zero() {
+        let has_them_all = match total {
+            Some(total) => list.achievements.len() as u64 == total,
+            // Some games without achievements, such as Dota 2 (570), answer with an empty list
+            // instead of NO_ACHIEVEMENTS. Without a total, it could also be one that was cut short.
+            None => !list.achievements.is_empty(),
+        };
+        if !has_them_all {
             return Ok(None);
         }
 
