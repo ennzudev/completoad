@@ -3,12 +3,14 @@
 //! The network and the library are only used outside of the thread of the window. The library has
 //! one owner at a time: the window, or the work that is using it.
 
+mod closed;
 mod view;
 
 #[cfg(test)]
 pub mod tests;
 
 use std::{
+    path::PathBuf,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -23,7 +25,13 @@ use gpui::{
     Context, Entity, FocusHandle, Focusable, KeyBinding, Task, Window, actions, prelude::*,
 };
 
-use crate::text_field::{self, TextField};
+use closed::Closed;
+
+use crate::{
+    colors::Colors,
+    data::Problem as LibraryProblem,
+    text_field::{self, TextField},
+};
 
 actions!(home, [FocusNext, FocusPrevious]);
 
@@ -75,6 +83,8 @@ impl Overview {
 
 pub struct Home {
     texts: Texts,
+    /// Where the app keeps its data. `None` if the system does not say.
+    folder: Option<PathBuf>,
     connection: Connection,
     /// `None` while some work has it, or if it did not open.
     library: Option<Library>,
@@ -98,7 +108,7 @@ struct Saved {
 
 enum Screen {
     /// The library did not open.
-    Closed(TextId),
+    Closed(Closed),
     /// The system has not said yet whether there is a key.
     Opening,
     Connect(Connect),
@@ -154,6 +164,11 @@ enum Action {
     /// Brings the games that the last sync did not reach.
     Continue,
     Retry,
+    /// Tries to open the library again.
+    OpenAgain,
+    OpenFolder,
+    Download,
+    Quit,
 }
 
 /// What a sync says while it works.
@@ -222,16 +237,20 @@ impl Problem {
 }
 
 impl Home {
-    /// `library` is what the window says if it did not open.
     pub fn new(
         texts: Texts,
-        library: Result<(Library, Overview), TextId>,
+        library: Result<(Library, Overview), LibraryProblem>,
+        folder: Option<PathBuf>,
         connection: Connection,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe_window_appearance(window, |_, _, cx| cx.notify())
-            .detach();
+        cx.set_global(Colors::for_appearance(window.appearance()));
+        cx.observe_window_appearance(window, |_, window, cx| {
+            cx.set_global(Colors::for_appearance(window.appearance()));
+            cx.notify();
+        })
+        .detach();
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
 
@@ -244,26 +263,45 @@ impl Home {
             .detach();
         }
 
-        let (screen, library, overview) = match library {
-            Ok((library, overview)) => (Screen::Opening, Some(library), overview),
-            Err(reason) => (Screen::Closed(reason), None, Overview::default()),
-        };
-        let work = match screen {
-            Screen::Opening => Self::read_key(&connection, window, cx),
-            _ => Task::ready(()),
-        };
-        Self {
+        let mut home = Self {
             texts,
+            folder,
             connection,
-            library,
-            overview,
+            library: None,
+            overview: Overview::default(),
             saved: None,
-            screen,
+            screen: Screen::Opening,
             key_field,
             profile_field,
             focus_handle,
             again: Action::Sync,
-            work,
+            work: Task::ready(()),
+        };
+        home.opened(library, window, cx);
+        home
+    }
+
+    /// Continues with the library, or says why it did not open.
+    fn opened(
+        &mut self,
+        library: Result<(Library, Overview), LibraryProblem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match library {
+            Ok((library, overview)) => {
+                self.library = Some(library);
+                self.overview = overview;
+                self.work = Self::read_key(&self.connection, window, cx);
+                self.show(Screen::Opening, window, cx);
+            }
+            Err(problem) => {
+                let closed = Closed {
+                    problem,
+                    opening: false,
+                };
+                self.show(Screen::Closed(closed), window, cx);
+            }
         }
     }
 
@@ -341,6 +379,10 @@ impl Home {
             Action::Cancel => self.show(Screen::Ready(None), window, cx),
             Action::Sync | Action::Continue => self.sync(action, window, cx),
             Action::Retry => self.run(self.again, window, cx),
+            Action::OpenAgain => self.open_again(window, cx),
+            Action::OpenFolder => self.open_folder(cx),
+            Action::Download => cx.open_url(closed::NEW_VERSION),
+            Action::Quit => cx.quit(),
         }
     }
 

@@ -12,6 +12,7 @@ use gpui::{ClipboardItem, ClipboardKind, Modifiers, TestAppContext, VisualTestCo
 use tempfile::TempDir;
 
 use super::*;
+use crate::data;
 
 const KEY: &str = "0123456789ABCDEF0123456789abcdef";
 const OTHER_KEY: &str = "FEDCBA9876543210FEDCBA9876543210";
@@ -130,7 +131,8 @@ impl App {
                 .detach();
         }
         let steam = Arc::new(FakeSteam::with_two_games());
-        let (home, cx) = open(cx, Ok((library, overview)), steam.clone());
+        let path = folder.path().to_owned();
+        let (home, cx) = open(cx, Ok((library, overview)), Some(path), steam.clone());
         Self {
             home,
             cx,
@@ -217,7 +219,8 @@ impl App {
 /// Opens the window with a library or with what it says when there is none.
 pub fn open(
     cx: &mut TestAppContext,
-    library: Result<(Library, Overview), TextId>,
+    library: Result<(Library, Overview), LibraryProblem>,
+    folder: Option<PathBuf>,
     transport: Arc<dyn Transport>,
 ) -> (Entity<Home>, VisualTestContext) {
     cx.update(|cx| {
@@ -230,7 +233,14 @@ pub fn open(
         credential: CREDENTIAL.to_owned(),
     };
     let (home, cx) = cx.add_window_view(|window, cx| {
-        Home::new(Texts::for_tag("en"), library, connection, window, cx)
+        Home::new(
+            Texts::for_tag("en"),
+            library,
+            folder,
+            connection,
+            window,
+            cx,
+        )
     });
     cx.simulate_accessibility_activation();
     cx.run_until_parked_with_frame();
@@ -269,14 +279,76 @@ const CONNECT: &str = "Connect and bring in my games";
 const READY: &str = "Your Steam is in Completoad";
 const TWO_LEFT: &str = "2 games to go. The rest are already saved.";
 
+const NOT_OPENED: &str = "Completoad could not open your library";
+
+/// Opens the window with a library that does not open.
+fn closed(cx: &mut TestAppContext, problem: LibraryProblem, folder: Option<PathBuf>) -> App {
+    let steam = Arc::new(FakeSteam::with_two_games());
+    let (home, cx) = open(cx, Err(problem), folder, steam.clone());
+    App {
+        home,
+        cx,
+        steam,
+        _folder: tempfile::tempdir().unwrap(),
+    }
+}
+
 #[gpui::test]
-fn a_library_that_does_not_open_says_why(cx: &mut TestAppContext) {
-    let steam = Arc::new(FakeSteam::default());
-    let (_, mut cx) = open(cx, Err(TextId::LibraryTooNew), steam);
-    let shown = shown(&mut cx);
-    assert!(shown.contains(&"Completoad".to_owned()), "{shown:?}");
-    let reason = Texts::for_tag("en").get(TextId::LibraryTooNew);
-    assert!(shown.contains(&reason), "{shown:?}");
+fn a_library_that_does_not_open_can_be_tried_again(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("library.db");
+    std::fs::write(&file, "Not a library.").unwrap();
+    let path = folder.path().display().to_string();
+
+    let problem = data::open_library(Some(folder.path())).err().unwrap();
+    let mut app = closed(cx, problem, Some(folder.path().to_owned()));
+    let detail = "The file may be damaged, open in another program or not allowed to be read. \
+                  We deleted nothing: it is still in this folder.";
+    app.sees(&[NOT_OPENED, detail, &path, "Try again", "Open the folder"]);
+
+    app.click("open-folder");
+    let opened = app.cx.platform().opened_path();
+    assert_eq!(opened.as_deref(), Some(folder.path()));
+
+    app.click("open-again");
+    app.sees(&[NOT_OPENED, "Try again"]);
+    assert_eq!(std::fs::read(&file).unwrap(), b"Not a library.");
+
+    std::fs::remove_file(&file).unwrap();
+    drop(Library::open(&file).unwrap());
+    app.click("open-again");
+    app.does_not_see(&[NOT_OPENED, "Try again"]);
+    app.sees(&["Connect your Steam"]);
+}
+
+#[gpui::test]
+fn a_library_from_a_newer_version_offers_to_download_it(cx: &mut TestAppContext) {
+    let folder = PathBuf::from("data");
+    let mut app = closed(cx, LibraryProblem::TooNew, Some(folder));
+    app.sees(&[
+        "Your library is from a newer version",
+        "You used it with a newer Completoad than this one. Your data is fine, you only need to \
+         update the app to open it.",
+        "Download the new version",
+        "Close",
+    ]);
+    app.does_not_see(&[NOT_OPENED, "data", "Try again", "Open the folder"]);
+
+    app.click("download");
+    let opened = app.cx.platform().opened_url();
+    assert_eq!(
+        opened.as_deref(),
+        Some("https://github.com/ennzudev/completoad/releases/latest")
+    );
+}
+
+#[gpui::test]
+fn without_a_folder_there_is_none_to_open(cx: &mut TestAppContext) {
+    let mut app = closed(cx, LibraryProblem::Unavailable, None);
+    app.sees(&[NOT_OPENED, "Try again"]);
+    app.does_not_see(&["Open the folder"]);
+    app.click("open-again");
+    app.sees(&[NOT_OPENED, "Try again"]);
 }
 
 #[gpui::test]

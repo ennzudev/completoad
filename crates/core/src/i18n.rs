@@ -74,8 +74,11 @@ macro_rules! text_ids {
 text_ids! {
     AppName => "app-name",
     LibraryEmpty => "library-empty",
+
     LibraryTooNew => "library-too-new",
+    LibraryTooNewDetail => "library-too-new-detail",
     LibraryUnavailable => "library-unavailable",
+    LibraryUnavailableDetail => "library-unavailable-detail",
 
     ConnectTitle => "connect-title",
     ConnectIntro => "connect-intro",
@@ -107,6 +110,14 @@ text_ids! {
     ButtonChangeKey => "button-change-key",
     ButtonRetry => "button-retry",
     ButtonContinue => "button-continue",
+    ButtonOpenAgain => "button-open-again",
+    ButtonOpenFolder => "button-open-folder",
+    ButtonDownload => "button-download",
+    ButtonClose => "button-close",
+
+    WindowMinimize => "window-minimize",
+    WindowMaximize => "window-maximize",
+    WindowRestore => "window-restore",
 
     NoticeError => "notice-error",
     NoticeWarning => "notice-warning",

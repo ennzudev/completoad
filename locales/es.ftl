@@ -4,11 +4,14 @@ app-name = Completoad
 # Shown when the library has no games.
 library-empty = Todavía no hay juegos aquí.
 
-# Shown when a newer version of the app has already used the library.
-library-too-new = Esta biblioteca es de una versión más nueva de Completoad. Actualiza la app para abrirla.
+## Window that opens when the library does not. Text between ** is shown in bold.
 
-# Shown when the library does not open for any other reason.
-library-unavailable = Completoad no pudo abrir tu biblioteca.
+# A newer version of the app has already used the library.
+library-too-new = Tu biblioteca es de una versión más nueva
+library-too-new-detail = La usaste con un Completoad más reciente que este. **Tus datos están bien,** solo hace falta actualizar la app para abrirlos.
+# Any other reason. The folder is shown below the detail.
+library-unavailable = Completoad no pudo abrir tu biblioteca
+library-unavailable-detail = El archivo puede estar dañado, abierto en otro programa o sin permiso para leerse. **No borramos nada:** sigue en esta carpeta.
 
 ## Connect screen, shown while there is no Steam key.
 
@@ -71,6 +74,16 @@ button-sync = Sincronizar
 button-change-key = Cambiar la clave
 button-retry = Reintentar
 button-continue = Continuar
+button-open-again = Intentar otra vez
+button-open-folder = Abrir la carpeta
+button-download = Descargar la versión nueva
+button-close = Cerrar
+
+## Buttons of the window, which a screen reader says.
+
+window-minimize = Minimizar
+window-maximize = Maximizar
+window-restore = Restaurar
 
 ## What kind of notice it is, shown above its text.
 

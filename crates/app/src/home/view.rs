@@ -4,15 +4,26 @@ use std::ops::Range;
 
 use completoad_core::i18n::TextId;
 use gpui::{
-    Context, Div, ElementId, Entity, FontWeight, HighlightStyle, Rgba, Role, SharedString,
-    Stateful, StyledText, Svg, Text, Window, div, prelude::*, px, relative, svg, transparent_black,
+    BoxShadow, Context, Div, ElementId, Entity, FontWeight, HighlightStyle, Rgba, Role,
+    SharedString, Stateful, StyledText, Svg, Text, Window, div, prelude::*, px, relative, svg,
 };
 
 use super::{Action, Connect, FocusNext, FocusPrevious, Home, Importing, Kind, Notice, Screen};
 use crate::{
+    brand,
     colors::Colors,
     text_field::{Submit, TextField},
+    title_bar::{self, title_bar},
 };
+
+/// How much a button stands out.
+#[derive(Clone, Copy)]
+pub enum Style {
+    Main,
+    Quiet,
+    /// It cannot be used now.
+    Off,
+}
 
 /// Where Steam gives a person their key.
 pub const KEY_PAGE: &str = "https://steamcommunity.com/dev/apikey";
@@ -22,40 +33,32 @@ const CUP: &[u8] = include_bytes!("../../assets/steam-cup.svg");
 
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = Colors::for_appearance(window.appearance());
+        let colors = Colors::of(cx);
         div()
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| window.focus_prev(cx)))
             .on_action(cx.listener(|home, _: &Submit, window, cx| home.connect(window, cx)))
             .size_full()
+            .relative()
             .bg(colors.background)
             .text_color(colors.text)
+            .font_family(brand::TEXT_FONT)
+            .font_features(brand::even_digits())
             .text_size(px(15.))
             .line_height(relative(1.45))
             .child(match &self.screen {
-                Screen::Closed(reason) => self.closed(*reason),
+                Screen::Closed(closed) => self.closed(closed, &colors, cx),
                 Screen::Opening => div(),
                 Screen::Connect(connect) => self.connect_screen(connect, &colors, cx),
                 Screen::Importing(importing) => self.importing(importing, &colors, cx),
                 Screen::Ready(problem) => self.ready(self.notice(*problem), &colors, cx),
             })
+            .children(title_bar(&self.texts, window, cx))
     }
 }
 
 impl Home {
-    fn closed(&self, reason: TextId) -> Div {
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .child(div().text_3xl().child(self.text(TextId::AppName)))
-            .child(self.text(reason))
-    }
-
     fn connect_screen(&self, connect: &Connect, colors: &Colors, cx: &mut Context<Self>) -> Div {
         let note = |text| {
             div()
@@ -97,7 +100,7 @@ impl Home {
                     .min_w_0()
                     .child(self.text(TextId::ConnectStepOpen)),
             )
-            .child(self.button(Action::OpenPage, false, colors, cx));
+            .child(self.tall_button(Action::OpenPage, false, colors, cx));
         let help = |text| {
             div()
                 .text_size(px(14.))
@@ -122,27 +125,35 @@ impl Home {
             .flex_col()
             .gap(px(20.))
             .child(self.step(1, colors, open_page))
-            .child(self.step(2, colors, self.with_bold_words(TextId::ConnectStepRegister)))
+            .child(self.step(
+                2,
+                colors,
+                self.with_bold_words(TextId::ConnectStepRegister, colors.text),
+            ))
             .child(self.step(3, colors, key))
             .child(self.step(4, colors, profile));
 
+        let steps = div()
+            .px(px(44.))
+            .pt(px(44.) - title_bar::HEIGHT)
+            .pb(px(36.))
+            .flex()
+            .flex_col()
+            .gap(px(22.))
+            .child(steps)
+            .child(self.outcome(connect, colors, cx));
         div().size_full().flex().child(panel).child(
             div()
-                .id("steps")
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .overflow_y_scroll()
+                .pt(title_bar::HEIGHT)
                 .child(
                     div()
-                        .px(px(44.))
-                        .pt(px(44.))
-                        .pb(px(36.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(22.))
-                        .child(steps)
-                        .child(self.outcome(connect, colors, cx)),
+                        .id("steps")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .child(steps),
                 ),
         )
     }
@@ -403,16 +414,33 @@ impl Home {
         div().flex().gap(px(12.)).children(
             actions
                 .map(|(index, action)| {
-                    self.button(action, first_stands_out && index == 0, colors, cx)
+                    self.tall_button(action, first_stands_out && index == 0, colors, cx)
                 })
                 .collect::<Vec<_>>(),
         )
     }
 
-    fn button(
+    fn tall_button(
         &self,
         action: Action,
         stands_out: bool,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let style = if stands_out {
+            Style::Main
+        } else {
+            Style::Quiet
+        };
+        self.button(action, style, colors, cx)
+            .min_h(px(44.))
+            .px(px(18.))
+    }
+
+    pub(super) fn button(
+        &self,
+        action: Action,
+        style: Style,
         colors: &Colors,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -424,42 +452,47 @@ impl Home {
             Action::Sync => ("sync", TextId::ButtonSync),
             Action::Continue => ("continue", TextId::ButtonContinue),
             Action::Retry => ("retry", TextId::ButtonRetry),
+            Action::OpenAgain => ("open-again", TextId::ButtonOpenAgain),
+            Action::OpenFolder => ("open-folder", TextId::ButtonOpenFolder),
+            Action::Download => ("download", TextId::ButtonDownload),
+            Action::Quit => ("quit", TextId::ButtonClose),
         };
-        let (background, hover, color) = if stands_out {
-            (colors.brand, colors.brand_hover, colors.on_brand)
-        } else {
-            (colors.panel, colors.line, colors.text)
+        let (background, hover, color) = match style {
+            Style::Main | Style::Off => (colors.brand, colors.brand_hover, colors.on_brand),
+            Style::Quiet => (colors.panel, colors.line, colors.text),
         };
-        let (focus, label) = (colors.text, self.texts.get(label));
+        let ring = focus_ring(colors);
+        let label = self.texts.get(label);
         div()
             .id(id)
             .debug_selector(|| id.to_owned())
             .role(Role::Button)
             .aria_label(label.clone())
-            .focusable()
-            .tab_stop(true)
             .flex_none()
-            .min_h(px(44.))
+            .min_h(px(36.))
             .flex()
             .items_center()
-            .px(px(16.))
+            .px(px(14.))
             .py(px(6.))
-            // Always there, so that nothing moves when it gets the focus.
-            .border_2()
-            .border_color(transparent_black())
             .rounded(px(7.))
             .bg(background)
             .text_color(color)
             .font_weight(FontWeight::SEMIBOLD)
             .line_height(relative(1.3))
-            .cursor_pointer()
-            .hover(|button| button.bg(hover))
-            .focus_visible(|button| button.border_color(focus))
-            .on_click(cx.listener(move |home, _, window, cx| home.run(action, window, cx)))
             .child(label)
+            .map(|button| match style {
+                Style::Off => button.aria_disabled(true).opacity(0.55),
+                Style::Main | Style::Quiet => button
+                    .focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .hover(|button| button.bg(hover))
+                    .focus_visible(|button| button.shadow(ring))
+                    .on_click(cx.listener(move |home, _, window, cx| home.run(action, window, cx))),
+            })
     }
 
-    fn title(&self, text: TextId) -> impl IntoElement {
+    pub(super) fn title(&self, text: TextId) -> Stateful<Div> {
         let text = self.texts.get(text);
         div()
             .id("title")
@@ -477,10 +510,11 @@ impl Home {
     }
 
     /// A text that has some words between `**`.
-    fn with_bold_words(&self, text: TextId) -> impl IntoElement {
+    pub(super) fn with_bold_words(&self, text: TextId, bold_color: Rgba) -> Stateful<Div> {
         let (text, bold) = with_bold(&self.texts.get(text));
         let style = HighlightStyle {
-            font_weight: Some(FontWeight::BOLD),
+            color: Some(bold_color.into()),
+            font_weight: Some(FontWeight::SEMIBOLD),
             ..Default::default()
         };
         div()
@@ -491,6 +525,17 @@ impl Home {
                 StyledText::new(text).with_highlights(bold.into_iter().map(|word| (word, style))),
             )
     }
+}
+
+/// Goes around what has the focus of the keyboard, without moving anything.
+pub fn focus_ring(colors: &Colors) -> Vec<BoxShadow> {
+    ring(colors.background, colors.text)
+}
+
+fn ring(gap: Rgba, color: Rgba) -> Vec<BoxShadow> {
+    let around =
+        |color: Rgba, width| BoxShadow::new(px(0.), px(0.), color.into()).spread_radius(px(width));
+    vec![around(color, 4.), around(gap, 2.)]
 }
 
 /// Takes the `**` out of a text, and says where the words between them are.
@@ -508,7 +553,7 @@ pub fn with_bold(text: &str) -> (String, Vec<Range<usize>>) {
 }
 
 /// A text that a screen reader can read. A text on its own needs an id for that.
-fn accessible(text: impl Into<SharedString>) -> Text {
+pub fn accessible(text: impl Into<SharedString>) -> Text {
     let text = text.into();
     Text::new(ElementId::Name(text.clone()), text)
 }

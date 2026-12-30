@@ -4,11 +4,14 @@ app-name = Completoad
 # Shown when the library has no games.
 library-empty = There are no games here yet.
 
-# Shown when a newer version of the app has already used the library.
-library-too-new = This library is from a newer version of Completoad. Update the app to open it.
+## Window that opens when the library does not. Text between ** is shown in bold.
 
-# Shown when the library does not open for any other reason.
-library-unavailable = Completoad could not open your library.
+# A newer version of the app has already used the library.
+library-too-new = Your library is from a newer version
+library-too-new-detail = You used it with a newer Completoad than this one. **Your data is fine,** you only need to update the app to open it.
+# Any other reason. The folder is shown below the detail.
+library-unavailable = Completoad could not open your library
+library-unavailable-detail = The file may be damaged, open in another program or not allowed to be read. **We deleted nothing:** it is still in this folder.
 
 ## Connect screen, shown while there is no Steam key.
 
@@ -67,6 +70,16 @@ button-sync = Sync
 button-change-key = Change key
 button-retry = Try again
 button-continue = Continue
+button-open-again = Try again
+button-open-folder = Open the folder
+button-download = Download the new version
+button-close = Close
+
+## Buttons of the window, which a screen reader says.
+
+window-minimize = Minimize
+window-maximize = Maximize
+window-restore = Restore
 
 ## What kind of notice it is, shown above its text.
 

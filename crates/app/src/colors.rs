@@ -1,8 +1,12 @@
 //! The colors of the app, in light and in dark.
 
-use gpui::{Rgba, WindowAppearance, rgb};
+use gpui::{App, Global, Rgba, WindowAppearance, rgb};
 
+/// The ones that the app is using. Every part of the window reads them from here.
+#[derive(Clone, Copy)]
 pub struct Colors {
+    /// Whether the background is a dark one.
+    pub dark: bool,
     pub background: Rgba,
     pub panel: Rgba,
     pub text: Rgba,
@@ -21,10 +25,17 @@ pub struct Colors {
     pub steam: Rgba,
 }
 
+impl Global for Colors {}
+
 impl Colors {
+    pub fn of(cx: &App) -> Self {
+        *cx.global()
+    }
+
     pub fn for_appearance(appearance: WindowAppearance) -> Self {
         match appearance {
             WindowAppearance::Light | WindowAppearance::VibrantLight => Self {
+                dark: false,
                 background: rgb(0xfbfef2),
                 panel: rgb(0xedf7d3),
                 text: rgb(0x12301f),
@@ -41,6 +52,7 @@ impl Colors {
                 steam: rgb(0x0b74a8),
             },
             WindowAppearance::Dark | WindowAppearance::VibrantDark => Self {
+                dark: true,
                 background: rgb(0x0c2115),
                 panel: rgb(0x17352a),
                 text: rgb(0xf1fbdc),

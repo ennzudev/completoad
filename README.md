@@ -39,6 +39,8 @@ To change something or add a language, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Created by Ennzu.
 
+The letters are [Figtree](https://github.com/erikdkennedy/figtree), by The Figtree Project Authors, and [Fredoka](https://github.com/hafontia/Fredoka-One), by The Fredoka Project Authors. Both use the SIL Open Font License 1.1.
+
 ## License
 
 [GPL-3.0](LICENSE)
