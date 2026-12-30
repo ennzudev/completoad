@@ -2,21 +2,30 @@
 
 Rules for anyone, person or agent, writing code in this repository.
 
+## Commands
+
+- Open the app: `cargo run`. Add `--release` to measure it.
+- Test the core alone: `cargo test -p completoad-core`.
+- Test everything: `cargo test --workspace`. On Windows it opens the app's window.
+- Check before pushing: `cargo fmt --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`.
+
 ## Language
 
 - Commits, issues and pull requests are in English. Commits use [Gitmoji](https://gitmoji.dev) and the imperative mood.
 - The app and the README ship in English and Spanish. Change both together.
 - No user-facing text is written inside a screen. Every string lives in the language files. Dates, numbers and plurals follow the chosen language.
+- The language files are `locales/<tag>.ftl`, in the Fluent format. A new text goes in `text_ids!` in `crates/core/src/i18n.rs` and in the English and Spanish files. A screen asks for it with `Texts::get` and its `TextId`.
 
 ## Architecture
 
 - The app is written in Rust, with GPUI for the interface and SQLite for storage.
-- The core (storage and sync) does not depend on GPUI. It must build and be tested without it.
+- The core (storage, sync and languages) does not depend on GPUI. It must build and be tested without it.
+- GPUI is pinned to a commit in `Cargo.toml`. Do not move it without measuring the performance limits again.
 - Nothing assumes Windows in paths, key storage or shortcuts, even though Windows ships first.
 
 ## Performance limits
 
-- Under 150 MB of RAM.
+- Under 150 MB of RAM, measured as the private working set: the number Task Manager shows on Windows.
 - Under 2% of one CPU core when idle.
 - Under 1 second to start.
 - No visible stutter when scrolling.

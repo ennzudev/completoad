@@ -16,6 +16,25 @@ A free, open source desktop app for people who finish their games: your library,
 
 Windows comes first.
 
+## Build from source
+
+On Windows you need:
+
+- [rustup](https://rustup.rs). It installs the right version of Rust the first time you build.
+- [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with **Desktop development with C++**, which includes the Windows SDK. The build uses its `fxc.exe` and `rc.exe`.
+
+Then:
+
+```sh
+git clone https://github.com/ennzudev/completoad.git
+cd completoad
+cargo run --release
+```
+
+The first build takes a few minutes, because it also compiles GPUI.
+
+To change something or add a language, read [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Credits
 
 Created by Ennzu.
