@@ -23,6 +23,12 @@ Rules for anyone, person or agent, writing code in this repository.
 - GPUI is pinned to a commit in `Cargo.toml`. Do not move it without measuring the performance limits again.
 - Nothing assumes Windows in paths, key storage or shortcuts, even though Windows ships first.
 
+## Saved data
+
+- A migration that is already in `main` is never edited. Add another file in `crates/core/migrations/` and its line in `MIGRATIONS`, in `crates/core/src/library.rs`.
+- Every new migration has a test that starts from the version before it, with data in it.
+- Dates are saved as seconds since 1970, in UTC.
+
 ## Performance limits
 
 - Under 150 MB of RAM, measured as the private working set: the number Task Manager shows on Windows.
