@@ -751,9 +751,11 @@ name = "completoad"
 version = "0.1.0"
 dependencies = [
  "completoad-core",
+ "dirs",
  "gpui",
  "gpui_platform",
  "sys-locale",
+ "tempfile",
  "windows",
 ]
 

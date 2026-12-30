@@ -4,7 +4,7 @@ Rules for anyone, person or agent, writing code in this repository.
 
 ## Commands
 
-- Open the app: `cargo run`. Add `--release` to measure it.
+- Open the app: `cargo run`. Add `--release` to measure it, and set `COMPLETOAD_DATA_DIR` to another folder first: in release it opens your real library, and the migrations of a branch would change it.
 - Test the core alone: `cargo test -p completoad-core`.
 - Test everything: `cargo test --workspace`. On Windows it opens the app's window.
 - Check before pushing: `cargo fmt --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`.

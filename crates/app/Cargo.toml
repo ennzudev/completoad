@@ -9,10 +9,14 @@ publish.workspace = true
 
 [dependencies]
 completoad-core.workspace = true
+dirs.workspace = true
 gpui.workspace = true
 # These features only matter on macOS (font-kit) and Linux (wayland, x11).
 gpui_platform = { workspace = true, features = ["font-kit", "wayland", "x11"] }
 sys-locale.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }

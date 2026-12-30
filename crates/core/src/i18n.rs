@@ -55,6 +55,8 @@ macro_rules! text_ids {
 text_ids! {
     AppName => "app-name",
     LibraryEmpty => "library-empty",
+    LibraryTooNew => "library-too-new",
+    LibraryUnavailable => "library-unavailable",
 }
 
 /// The texts of the app in one language.

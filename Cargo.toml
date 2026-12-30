@@ -11,6 +11,8 @@ publish = false
 
 [workspace.dependencies]
 completoad-core = { path = "crates/core" }
+# Not 7: GPUI already uses 6 on macOS and Linux, and the app would have both.
+dirs = "6"
 fluent-bundle = "0.16"
 fluent-syntax = "0.12"
 # GPUI is pinned to a commit because the published version, 0.3.0, uses 3.8% of a CPU core when
