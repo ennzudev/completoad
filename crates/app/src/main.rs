@@ -13,7 +13,10 @@ fn main() {
 }
 
 fn open_home(cx: &mut App) {
-    let texts = Texts::for_tag(&language_tag());
+    let texts = Texts::for_tag(&language_tag(
+        std::env::var("COMPLETOAD_LANG").ok(),
+        sys_locale::get_locale(),
+    ));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, size(px(960.), px(640.)), cx)),
         titlebar: Some(TitlebarOptions {
@@ -38,10 +41,10 @@ fn open_home(cx: &mut App) {
 }
 
 /// `COMPLETOAD_LANG` replaces the language of the system, to preview a translation.
-fn language_tag() -> String {
-    std::env::var("COMPLETOAD_LANG")
-        .ok()
-        .or_else(sys_locale::get_locale)
+fn language_tag(preview: Option<String>, system: Option<String>) -> String {
+    preview
+        .filter(|tag| !tag.is_empty())
+        .or(system)
         .unwrap_or_default()
 }
 
@@ -92,5 +95,20 @@ impl Colors {
                 text: rgb(0xf1fbdc),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_preview_language_counts_as_not_set() {
+        let tag = |preview: Option<&str>| {
+            language_tag(preview.map(str::to_owned), Some("es-MX".to_owned()))
+        };
+        assert_eq!(tag(Some("fr")), "fr");
+        assert_eq!(tag(None), "es-MX");
+        assert_eq!(tag(Some("")), "es-MX");
     }
 }
