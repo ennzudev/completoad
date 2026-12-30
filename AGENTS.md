@@ -28,6 +28,11 @@ Rules for anyone, person or agent, writing code in this repository.
 - A migration that is already in `main` is never edited. Add another file in `crates/core/migrations/` and its line in `MIGRATIONS`, in `crates/core/src/library.rs`.
 - Every new migration has a test that starts from the version before it, with data in it.
 - Dates are saved as seconds since 1970, in UTC.
+- `Library::save_achievements` and `Library::finish_game` mark as removed every achievement that they do not receive. Give them the complete list of a game or nothing.
+
+## Keys of a store
+
+- The key of a person is saved only in the password store of the system. It travels only in a header of the calls that need it, and never appears in an address, an error, a log or the library.
 
 ## Performance limits
 
@@ -40,6 +45,7 @@ Rules for anyone, person or agent, writing code in this repository.
 
 - Write the test first.
 - Tests never use the network. Store responses are tested with made-up sample data that belongs to nobody.
+- Tests never save anything in the password store of the system, or read a real key from it. GPUI has one in memory for them.
 
 ## What never goes in this repository
 
