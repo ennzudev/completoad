@@ -6,7 +6,8 @@ use std::{
 };
 
 use completoad_core::library::{
-    Achievement, DateSource, Error, Game, GameId, Library, Medal, Progress, Store, Timestamp,
+    Achievement, DateSource, Error, Game, GameId, Library, ListedGame, Medal, Progress, Store,
+    SyncState, Timestamp,
 };
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -42,6 +43,7 @@ fn achievement(store_id: &str, progress: Progress) -> Achievement {
     Achievement {
         store_id: store_id.to_owned(),
         name: format!("Name of {store_id}"),
+        description: Some(format!("How to get {store_id}")),
         progress,
     }
 }
@@ -109,6 +111,8 @@ fn everything_is_the_same_after_closing_and_opening() {
                 store: Store::Steam,
                 store_id: "10".to_owned(),
                 name: "Pond".to_owned(),
+                playtime_minutes: None,
+                in_library: true,
                 medal: None,
                 achievements: 2,
                 unlocked: 1,
@@ -118,6 +122,8 @@ fn everything_is_the_same_after_closing_and_opening() {
                 store: Store::Steam,
                 store_id: "20".to_owned(),
                 name: "Swamp".to_owned(),
+                playtime_minutes: None,
+                in_library: true,
                 medal: medal_from(DateSource::Store, LAST),
                 achievements: 2,
                 unlocked: 2,
@@ -416,23 +422,90 @@ fn saving_an_achievement_never_loses_what_was_known() {
     save(
         &mut library,
         game,
-        &[pending("a"), unlocked_without_date("b")],
+        &[pending("a"), unlocked_without_date("b"), pending("c")],
     );
     assert_eq!(library.achievements(game).unwrap(), known);
 }
 
 #[test]
-fn the_medal_counts_what_is_saved_and_not_only_what_arrives() {
+fn a_pending_achievement_that_the_store_removes_no_longer_counts() {
+    let medal_with = |first: Achievement, now: Timestamp| {
+        let folder = Folder::new();
+        let mut library = folder.open();
+        let game = steam_game(&mut library);
+        save(&mut library, game, &[first.clone(), pending("b")]);
+        assert_eq!(medal(&library, game), None, "b is still pending");
+
+        library
+            .save_achievements(game, std::slice::from_ref(&first), now)
+            .unwrap();
+        assert_eq!(library.achievements(game).unwrap(), [first]);
+        let saved = library.games().unwrap().remove(0);
+        assert_eq!(saved.achievements, 1);
+        saved.medal
+    };
+
+    assert_eq!(
+        medal_with(unlocked("a", LAST), NOW),
+        medal_from(DateSource::Store, LAST)
+    );
+    assert_eq!(
+        medal_with(unlocked_without_date("a"), NOW),
+        medal_from(DateSource::App, NOW)
+    );
+    assert_eq!(medal_with(pending("a"), NOW), None);
+}
+
+#[test]
+fn an_unlocked_achievement_that_the_store_removes_still_counts() {
     let folder = Folder::new();
     let mut library = folder.open();
     let game = steam_game(&mut library);
     save(&mut library, game, &[unlocked("a", LAST), pending("b")]);
 
-    save(&mut library, game, &[unlocked("a", LAST)]);
-    assert_eq!(medal(&library, game), None, "b is still pending");
+    save(&mut library, game, &[pending("b")]);
+    assert_eq!(
+        library.achievements(game).unwrap(),
+        [unlocked("a", LAST), pending("b")]
+    );
+    let saved = library.games().unwrap().remove(0);
+    assert_eq!((saved.achievements, saved.unlocked), (2, 1));
 
     save(&mut library, game, &[unlocked("b", EARLIER)]);
     assert_eq!(medal(&library, game), medal_from(DateSource::Store, LAST));
+}
+
+#[test]
+fn a_removed_achievement_that_comes_back_counts_again() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    let game = steam_game(&mut library);
+    let all = [unlocked("a", LAST), pending("b")];
+    save(&mut library, game, &all);
+    save(&mut library, game, &all[..1]);
+    assert_eq!(medal(&library, game), medal_from(DateSource::Store, LAST));
+
+    save(&mut library, game, &all);
+    assert_eq!(library.achievements(game).unwrap(), all);
+    let saved = library.games().unwrap().remove(0);
+    assert_eq!((saved.achievements, saved.unlocked), (2, 1));
+    assert_eq!(saved.medal, medal_from(DateSource::Store, LAST));
+}
+
+#[test]
+fn an_empty_list_does_not_replace_the_achievements_of_a_game() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    let game = steam_game(&mut library);
+    let all = [unlocked("a", LAST), pending("b")];
+    save(&mut library, game, &all);
+
+    let saved = library.save_achievements(game, &[], NOW);
+    assert!(
+        matches!(saved, Err(Error::AchievementsMissing)),
+        "{saved:?}"
+    );
+    assert_eq!(library.achievements(game).unwrap(), all);
 }
 
 #[test]
@@ -452,6 +525,7 @@ fn saving_again_updates_the_names_and_nothing_else() {
     let renamed = library.save_game(Store::Steam, "10", "Lagoon").unwrap();
     assert_eq!(renamed, game);
     all[0].name = "Another name".to_owned();
+    all[0].description = None;
     save(&mut library, game, &all);
     expected[0].name = "Lagoon".to_owned();
     assert_eq!(library.games().unwrap(), expected);
@@ -538,4 +612,259 @@ fn deleting_a_game_does_not_take_its_medal_with_it() {
         .execute("DELETE FROM games", [])
         .expect_err("the game has a medal");
     assert_eq!(medal(&library, game), medal_from(DateSource::Person, LAST));
+}
+
+#[test]
+fn a_library_of_the_first_version_keeps_everything() {
+    let folder = Folder::new();
+    let first = folder.sql();
+    first
+        .execute_batch(include_str!("../migrations/0001_library.sql"))
+        .unwrap();
+    first
+        .execute_batch(
+            "INSERT INTO games VALUES (1, 'steam', '10', 'Pond'), (2, 'steam', '20', 'Swamp');
+             INSERT INTO achievements VALUES
+                 (1, 1, 'a', 'Name of a', 1, 1600000000),
+                 (2, 1, 'b', 'Name of b', 1, 1700000000),
+                 (3, 2, 'a', 'Name of a', 1, NULL),
+                 (4, 2, 'b', 'Name of b', 0, NULL);
+             INSERT INTO medals VALUES (1, 1700000000, 'store');
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    drop(first);
+
+    let library = folder.open();
+    let games = library.games().unwrap();
+    let saved: Vec<_> = games
+        .iter()
+        .map(|game| {
+            let counts = (game.achievements, game.unlocked);
+            (&*game.store_id, &*game.name, game.medal, counts)
+        })
+        .collect();
+    assert_eq!(
+        saved,
+        [
+            ("10", "Pond", medal_from(DateSource::Store, LAST), (2, 2)),
+            ("20", "Swamp", None, (2, 1)),
+        ]
+    );
+    for game in &games {
+        assert_eq!((game.playtime_minutes, game.in_library), (None, true));
+    }
+
+    let without_description = |achievement| Achievement {
+        description: None,
+        ..achievement
+    };
+    assert_eq!(
+        library.achievements(games[0].id).unwrap(),
+        [unlocked("a", EARLIER), unlocked("b", LAST)].map(without_description)
+    );
+    assert_eq!(
+        library.achievements(games[1].id).unwrap(),
+        [unlocked_without_date("a"), pending("b")].map(without_description)
+    );
+    assert_eq!(library.sync_state(Store::Steam).unwrap(), state(None, 0, 0));
+}
+
+fn listed(store_id: &str) -> ListedGame {
+    ListedGame {
+        store_id: store_id.to_owned(),
+        name: format!("Game {store_id}"),
+        playtime_minutes: Some(90),
+        program: false,
+    }
+}
+
+fn program(store_id: &str) -> ListedGame {
+    ListedGame {
+        program: true,
+        ..listed(store_id)
+    }
+}
+
+fn state(account: Option<&str>, left: u32, incomplete: u32) -> SyncState {
+    SyncState {
+        account: account.map(str::to_owned),
+        left,
+        incomplete,
+    }
+}
+
+fn start(library: &mut Library, all: &[ListedGame]) {
+    library
+        .start_sync(Store::Steam, "me", all)
+        .expect("the sync starts");
+}
+
+fn finish(library: &mut Library, game: &ListedGame, all: &[Achievement]) {
+    library
+        .finish_game(Store::Steam, game, all, NOW)
+        .expect("the game is saved");
+}
+
+/// The id of each game and whether the store still lists it.
+fn in_library(library: &Library) -> Vec<(String, bool)> {
+    library
+        .games()
+        .unwrap()
+        .into_iter()
+        .map(|game| (game.store_id, game.in_library))
+        .collect()
+}
+
+#[test]
+fn a_sync_remembers_the_games_it_has_left() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    start(&mut library, &[listed("10"), listed("20"), listed("30")]);
+    assert_eq!(
+        library.games().unwrap(),
+        [],
+        "nothing arrives until it is complete"
+    );
+
+    finish(&mut library, &listed("10"), &[unlocked("a", LAST)]);
+    library.leave_incomplete(Store::Steam, "20").unwrap();
+    drop(library);
+
+    let library = folder.open();
+    assert_eq!(
+        library.sync_state(Store::Steam).unwrap(),
+        state(Some("me"), 1, 1)
+    );
+    assert_eq!(
+        library.next_to_sync(Store::Steam).unwrap(),
+        Some(listed("30")),
+        "the incomplete one waits for the next sync"
+    );
+    let games = library.games().unwrap();
+    assert_eq!(games.len(), 1);
+    assert_eq!(games[0].name, "Game 10");
+    assert_eq!(games[0].playtime_minutes, Some(90));
+    assert_eq!(games[0].medal, medal_from(DateSource::Store, LAST));
+}
+
+#[test]
+fn a_new_sync_replaces_the_one_before() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    start(&mut library, &[listed("10"), listed("20")]);
+    library.leave_incomplete(Store::Steam, "10").unwrap();
+
+    start(&mut library, &[listed("20"), listed("10"), listed("30")]);
+    assert_eq!(
+        library.sync_state(Store::Steam).unwrap(),
+        state(Some("me"), 3, 0)
+    );
+    assert_eq!(
+        library.next_to_sync(Store::Steam).unwrap(),
+        Some(listed("20"))
+    );
+}
+
+#[test]
+fn a_game_that_the_store_no_longer_lists_leaves_the_library_and_keeps_its_medal() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    let xbox = library.save_game(Store::Xbox, "10", "Pond").unwrap();
+    start(&mut library, &[listed("10"), listed("20")]);
+    finish(&mut library, &listed("10"), &[unlocked("a", LAST)]);
+    finish(&mut library, &listed("20"), &[]);
+    let row = |id: &str, listed: bool| (id.to_owned(), listed);
+
+    start(&mut library, &[listed("20")]);
+    assert_eq!(
+        in_library(&library),
+        [row("10", true), row("10", false), row("20", true)],
+        "the first one is from another store"
+    );
+    let gone = library.games().unwrap().remove(1);
+    assert_ne!(gone.id, xbox);
+    assert_eq!(gone.medal, medal_from(DateSource::Store, LAST));
+    assert_eq!(
+        library.achievements(gone.id).unwrap(),
+        [unlocked("a", LAST)]
+    );
+
+    start(&mut library, &[listed("20"), listed("10")]);
+    assert_eq!(
+        in_library(&library),
+        [row("10", true), row("10", true), row("20", true)]
+    );
+}
+
+#[test]
+fn a_sync_that_cannot_start_changes_nothing() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    start(&mut library, &[listed("10"), listed("20")]);
+    finish(&mut library, &listed("10"), &[]);
+    let games = library.games().unwrap();
+
+    let other = library.start_sync(Store::Steam, "someone else", &[listed("30")]);
+    assert!(matches!(other, Err(Error::OtherAccount)), "{other:?}");
+    let empty = library.start_sync(Store::Steam, "me", &[]);
+    assert!(matches!(empty, Err(Error::NoGames)), "{empty:?}");
+    let repeated = library.start_sync(Store::Steam, "me", &[listed("30"), listed("30")]);
+    assert!(matches!(repeated, Err(Error::Sqlite(_))), "{repeated:?}");
+
+    assert_eq!(library.games().unwrap(), games);
+    assert_eq!(
+        library.sync_state(Store::Steam).unwrap(),
+        state(Some("me"), 1, 0)
+    );
+}
+
+#[test]
+fn a_program_only_enters_the_library_with_achievements() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    start(&mut library, &[program("10"), program("20")]);
+    finish(&mut library, &program("10"), &[pending("a")]);
+    finish(&mut library, &program("20"), &[]);
+    assert_eq!(in_library(&library), [("10".to_owned(), true)]);
+    assert_eq!(
+        library.sync_state(Store::Steam).unwrap(),
+        state(Some("me"), 0, 0)
+    );
+
+    // The store used to say that this one was a game.
+    start(&mut library, &[listed("20")]);
+    finish(&mut library, &listed("20"), &[]);
+    start(&mut library, &[program("20")]);
+    finish(&mut library, &program("20"), &[]);
+    assert_eq!(
+        in_library(&library),
+        [("10".to_owned(), false), ("20".to_owned(), true)]
+    );
+}
+
+#[test]
+fn a_game_that_cannot_be_saved_stays_in_the_sync() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    start(&mut library, &[listed("10")]);
+    finish(&mut library, &listed("10"), &[pending("a")]);
+    start(&mut library, &[listed("10")]);
+    let games = library.games().unwrap();
+
+    let changed = ListedGame {
+        name: "Another name".to_owned(),
+        playtime_minutes: Some(900),
+        ..listed("10")
+    };
+    let saved = library.finish_game(Store::Steam, &changed, &[], NOW);
+    assert!(
+        matches!(saved, Err(Error::AchievementsMissing)),
+        "{saved:?}"
+    );
+    assert_eq!(library.games().unwrap(), games);
+    assert_eq!(
+        library.sync_state(Store::Steam).unwrap(),
+        state(Some("me"), 1, 0)
+    );
 }
