@@ -38,7 +38,7 @@ impl App {
 
 #[test]
 fn the_window_opens_and_closing_it_ends_the_app() {
-    // Without its own folder, the test would open the library of whoever runs it.
+    // Without its own folder, the test would use the library and the key of whoever runs it.
     let data = tempfile::tempdir().expect("a temporary folder can be created");
     let mut app = App(Command::new(env!("CARGO_BIN_EXE_completoad"))
         .env("COMPLETOAD_DATA_DIR", data.path())

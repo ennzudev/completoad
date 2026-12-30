@@ -2,16 +2,20 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::{error::Error, ffi::OsString, fs, path::PathBuf};
+mod colors;
+mod home;
+mod text_field;
+
+use std::{error::Error, ffi::OsString, fs, path, path::PathBuf, sync::Arc, thread};
 
 use completoad_core::{
     i18n::{TextId, Texts},
     library::{self, Library},
+    steam::Http,
 };
-use gpui::{
-    App, Context, Rgba, TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowOptions,
-    div, prelude::*, px, rgb, size,
-};
+use gpui::{App, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+
+use home::{Connection, Home, Overview};
 
 /// The folder in the data folder of the system. A build under development has its own, because it
 /// can leave the library in a version that the released app does not open.
@@ -28,29 +32,45 @@ fn main() {
 }
 
 fn open_home(cx: &mut App) {
+    cx.bind_keys(home::key_bindings());
+    cx.bind_keys(text_field::key_bindings());
+
     let texts = Texts::for_tag(&language_tag(
         std::env::var("COMPLETOAD_LANG").ok(),
         sys_locale::get_locale(),
     ));
-    let library = library_text(open_library(data_folder(
+    let folder = data_folder(
         std::env::var_os("COMPLETOAD_DATA_DIR"),
         dirs::data_local_dir(),
-    )));
+    );
+    let connection = Connection {
+        transport: Arc::new(Http::new()),
+        sleep: thread::sleep,
+        credential: credential(folder.as_deref()),
+    };
+    let window_size = size(px(960.), px(640.));
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(None, size(px(960.), px(640.)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, window_size, cx)),
+        window_min_size: Some(window_size),
         titlebar: Some(TitlebarOptions {
             title: Some(texts.get(TextId::AppName).into()),
             ..Default::default()
         }),
         ..Default::default()
     };
-    let window = cx.open_window(options, move |window, cx| {
-        cx.new(|cx| Home::new(texts, library, window, cx))
-    });
 
-    // Without a window there is nothing to close, so the process would never end.
-    cx.spawn(async move |_| {
-        if let Err(error) = window.await {
+    let library = cx.background_spawn(async move { open_library(folder).map_err(|e| reason(&*e)) });
+    cx.spawn(async move |cx| {
+        let library = library.await;
+        let window = cx
+            .update(|cx| {
+                cx.open_window(options, move |window, cx| {
+                    cx.new(|cx| Home::new(texts, library, connection, window, cx))
+                })
+            })
+            .await;
+        // Without a window there is nothing to close, so the process would never end.
+        if let Err(error) = window {
             eprintln!("Could not open the window: {error:#}");
             std::process::exit(1);
         }
@@ -75,17 +95,26 @@ fn data_folder(chosen: Option<OsString>, system: Option<PathBuf>) -> Option<Path
         .or_else(|| system.map(|folder| folder.join(DATA_FOLDER)))
 }
 
-fn open_library(folder: Option<PathBuf>) -> Result<Library, Box<dyn Error>> {
-    let folder = folder.ok_or("the system does not say where to keep the data of an app")?;
-    fs::create_dir_all(&folder)?;
-    Ok(Library::open(&folder.join(LIBRARY_FILE))?)
+/// The name of the Steam key in the password store of the system. Each data folder has its own, so
+/// a test or a build under development never uses the key of the released app.
+fn credential(folder: Option<&path::Path>) -> String {
+    let folder = folder.map(|folder| path::absolute(folder).unwrap_or_else(|_| folder.to_owned()));
+    format!(
+        "completoad:steam:{}",
+        folder.unwrap_or_default().to_string_lossy()
+    )
 }
 
-/// What the window says about the library.
-fn library_text(opened: Result<Library, Box<dyn Error>>) -> TextId {
-    let Err(error) = opened else {
-        return TextId::LibraryEmpty;
-    };
+fn open_library(folder: Option<PathBuf>) -> Result<(Library, Overview), Box<dyn Error>> {
+    let folder = folder.ok_or("the system does not say where to keep the data of an app")?;
+    fs::create_dir_all(&folder)?;
+    let library = Library::open(&folder.join(LIBRARY_FILE))?;
+    let overview = Overview::read(&library)?;
+    Ok((library, overview))
+}
+
+/// What the window says when the library does not open.
+fn reason(error: &(dyn Error + 'static)) -> TextId {
     eprintln!("Could not open the library: {error}");
     match error.downcast_ref() {
         Some(library::Error::TooNew) => TextId::LibraryTooNew,
@@ -93,60 +122,12 @@ fn library_text(opened: Result<Library, Box<dyn Error>>) -> TextId {
     }
 }
 
-struct Home {
-    texts: Texts,
-    library: TextId,
-}
-
-impl Home {
-    fn new(texts: Texts, library: TextId, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe_window_appearance(window, |_, _, cx| cx.notify())
-            .detach();
-        Self { texts, library }
-    }
-}
-
-impl Render for Home {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = Colors::for_appearance(window.appearance());
-
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .bg(colors.background)
-            .text_color(colors.text)
-            .child(div().text_3xl().child(self.texts.get(TextId::AppName)))
-            .child(self.texts.get(self.library))
-    }
-}
-
-struct Colors {
-    background: Rgba,
-    text: Rgba,
-}
-
-impl Colors {
-    fn for_appearance(appearance: WindowAppearance) -> Self {
-        match appearance {
-            WindowAppearance::Light | WindowAppearance::VibrantLight => Self {
-                background: rgb(0xfbfef2),
-                text: rgb(0x12301f),
-            },
-            WindowAppearance::Dark | WindowAppearance::VibrantDark => Self {
-                background: rgb(0x0c2115),
-                text: rgb(0xf1fbdc),
-            },
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    use completoad_core::steam::{Failure, Request, Response, Transport};
+    use gpui::TestAppContext;
 
     use super::*;
 
@@ -172,14 +153,41 @@ mod tests {
     }
 
     #[test]
-    fn a_library_that_opens_has_no_games_yet() {
+    fn each_data_folder_has_its_own_key() {
+        let of = |folder: &str| credential(Some(Path::new(folder)));
+        assert_ne!(of("one"), of("two"));
+        assert_eq!(of("one"), of("./one"));
+        assert!(Path::new(of("one").trim_start_matches("completoad:steam:")).is_absolute());
+    }
+
+    /// No test uses the network, and this one does not even connect.
+    struct NoSteam;
+
+    impl Transport for NoSteam {
+        fn send(&self, request: &Request<'_>) -> Result<Response, Failure> {
+            panic!("nobody expected {}", request.path);
+        }
+    }
+
+    #[gpui::test]
+    fn a_library_that_opens_has_no_games_yet(cx: &mut TestAppContext) {
         let data = tempfile::tempdir().unwrap();
         // The app creates the folder.
         let folder = data.path().join("one").join("two");
-        let opened = open_library(Some(folder.clone()));
-        assert!(opened.is_ok(), "{opened:?}");
-        assert_eq!(library_text(opened), TextId::LibraryEmpty);
+        let library = open_library(Some(folder.clone())).map_err(|error| error.to_string());
+        assert!(library.is_ok(), "{:?}", library.err());
         assert!(folder.join(LIBRARY_FILE).is_file());
+
+        let library = library.map_err(|_| TextId::LibraryUnavailable);
+        let (_home, mut cx) = home::tests::open(cx, library, Arc::new(NoSteam));
+        let shown = home::tests::shown(&mut cx);
+        let title = Texts::for_tag("en").get(TextId::ConnectTitle);
+        assert!(shown.contains(&title), "{shown:?}");
+    }
+
+    /// What the window says if the library does not open.
+    fn problem(folder: Option<PathBuf>) -> Option<TextId> {
+        open_library(folder).err().map(|error| reason(&*error))
     }
 
     #[test]
@@ -187,8 +195,8 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         library_with(data.path(), USER_VERSION, 1_000);
 
-        let opened = open_library(Some(data.path().to_owned()));
-        assert_eq!(library_text(opened), TextId::LibraryTooNew);
+        let problem = problem(Some(data.path().to_owned()));
+        assert_eq!(problem, Some(TextId::LibraryTooNew));
     }
 
     #[test]
@@ -196,8 +204,8 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         library_with(data.path(), APPLICATION_ID, 1);
 
-        let opened = open_library(Some(data.path().to_owned()));
-        assert_eq!(library_text(opened), TextId::LibraryUnavailable);
+        let problem = problem(Some(data.path().to_owned()));
+        assert_eq!(problem, Some(TextId::LibraryUnavailable));
     }
 
     // Where SQLite keeps each number in the file: https://sqlite.org/fileformat.html
@@ -206,7 +214,7 @@ mod tests {
 
     /// Creates a library in a folder and changes one of the numbers above.
     fn library_with(folder: &Path, position: usize, value: u32) {
-        open_library(Some(folder.to_owned())).unwrap();
+        assert_eq!(problem(Some(folder.to_owned())), None);
         let file = folder.join(LIBRARY_FILE);
         let mut bytes = fs::read(&file).unwrap();
         bytes[position..position + 4].copy_from_slice(&value.to_be_bytes());
@@ -216,19 +224,21 @@ mod tests {
     #[test]
     fn any_other_problem_says_that_the_library_did_not_open() {
         let data = tempfile::tempdir().unwrap();
-        let text = |folder: Option<PathBuf>| library_text(open_library(folder));
-
         fs::write(data.path().join(LIBRARY_FILE), "Not a library.").unwrap();
         assert_eq!(
-            text(Some(data.path().to_owned())),
-            TextId::LibraryUnavailable,
+            problem(Some(data.path().to_owned())),
+            Some(TextId::LibraryUnavailable),
             "the file is not a library"
         );
         assert_eq!(
-            text(Some(data.path().join(LIBRARY_FILE))),
-            TextId::LibraryUnavailable,
+            problem(Some(data.path().join(LIBRARY_FILE))),
+            Some(TextId::LibraryUnavailable),
             "the folder is a file"
         );
-        assert_eq!(text(None), TextId::LibraryUnavailable, "there is no folder");
+        assert_eq!(
+            problem(None),
+            Some(TextId::LibraryUnavailable),
+            "there is no folder"
+        );
     }
 }
