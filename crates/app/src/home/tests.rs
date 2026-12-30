@@ -770,6 +770,64 @@ fn an_error_halfway_leaves_the_rest_for_later(cx: &mut TestAppContext) {
     assert_eq!(app.steam.calls(), [CALL], "it continues where it was");
 }
 
+/// An earlier import has the first game left, and Steam fails before it gives the new list, which
+/// also has the second one.
+#[gpui::test]
+fn an_error_before_the_new_list_does_not_offer_the_old_one(cx: &mut TestAppContext) {
+    let one_left = "1 game to go. The rest are already saved.";
+    let offline =
+        "There is no connection to Steam. Check your internet. Your library is as it was.";
+    let down = "Steam is not responding properly. Try again later. Your library is as it was.";
+    type Break = fn(&FakeSteam, &str);
+    let errors: [(&str, Break); 4] = [
+        (offline, |steam, call| steam.fail(call, Failure::Offline)),
+        (down, |steam, call| steam.answer(call, 500, None, "")),
+        (down, |steam, call| steam.fail(call, Failure::NoAnswer)),
+        (down, |steam, call| steam.answer(call, 429, None, "")),
+    ];
+    // The second one says which ones are programs.
+    for call in ["GetOwnedGames", "GetItems"] {
+        for (text, break_steam) in errors {
+            let mut app = App::open(cx, Some(KEY), |library| {
+                library
+                    .start_sync(Store::Steam, ACCOUNT, &listed(1))
+                    .unwrap();
+            });
+            app.sees(&[READY, "Warning", one_left, "Continue"]);
+
+            let works = app.steam.answers.lock().unwrap()[call].clone();
+            break_steam(&app.steam, call);
+            for button in ["sync", "retry"] {
+                app.click(button);
+                app.sees(&[READY, "Error", text, "Try again", "Sync", "Change key"]);
+                app.does_not_see(&["Warning", "Continue"]);
+                let shown = app.shown();
+                assert!(
+                    !shown.iter().any(|text| text.contains("1 game to go")),
+                    "{call}: {shown:#?}"
+                );
+                assert_eq!(
+                    app.steam.calls()[0],
+                    "GetOwnedGames",
+                    "it asks for the list"
+                );
+            }
+
+            let mut answers = app.steam.answers.lock().unwrap();
+            answers.insert(call.to_owned(), works);
+            drop(answers);
+            app.click("retry");
+            assert_eq!(
+                app.steam.calls()[0],
+                "GetOwnedGames",
+                "it asks for the list"
+            );
+            app.sees(&[READY, "2", "games"]);
+            app.does_not_see(&["Error", "Warning", "Continue"]);
+        }
+    }
+}
+
 #[gpui::test]
 fn a_library_that_cannot_be_written_says_so(cx: &mut TestAppContext) {
     let mut app = App::connected(cx);

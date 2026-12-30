@@ -588,7 +588,13 @@ impl Home {
         }
         let problem = done.result.err().map(|error| {
             eprintln!("Could not bring the games: {error}");
-            Problem::new(&error, self.overview.left)
+            // Before it has the new list, the games that are left are from an earlier sync, and
+            // continuing with them would not bring what has changed since then.
+            let left = match done.again {
+                Action::Continue => self.overview.left,
+                _ => 0,
+            };
+            Problem::new(&error, left)
         });
         match problem {
             Some(Problem::Profile(text)) => {
