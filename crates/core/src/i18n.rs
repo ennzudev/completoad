@@ -228,6 +228,22 @@ mod tests {
     }
 
     #[test]
+    fn every_file_is_registered() {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../locales");
+        let problems: Vec<_> = std::fs::read_dir(folder)
+            .expect("the folder can be read")
+            .map(|entry| entry.expect("the folder can be read").file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| {
+                name.strip_suffix(".ftl")
+                    .is_some_and(|tag| LANGUAGES.iter().all(|language| language.tag != tag))
+            })
+            .map(|name| format!("locales/{name} has no line in `languages!`"))
+            .collect();
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    #[test]
     fn every_file_is_well_formed() {
         let errors: Vec<_> = LANGUAGES.iter().filter_map(|l| load(l).err()).collect();
         assert!(errors.is_empty(), "{}", errors.join("\n"));
@@ -235,21 +251,26 @@ mod tests {
 
     #[test]
     fn every_file_has_the_texts_of_the_app() {
-        let expected: BTreeSet<_> = TextId::ALL.iter().map(|id| id.key().to_owned()).collect();
+        let expected: BTreeSet<_> = TextId::ALL.iter().map(|id| id.key()).collect();
         let mut problems = Vec::new();
 
         for language in LANGUAGES {
             let resource = parse(language).unwrap_or_else(|error| panic!("{error}"));
-            let found: BTreeSet<_> = resource
-                .entries()
-                .filter_map(|entry| match entry {
-                    Entry::Message(message) => Some(message.id.name.to_owned()),
-                    _ => None,
-                })
-                .collect();
+            let mut found = BTreeSet::new();
+            let mut with_value = BTreeSet::new();
+            for entry in resource.entries() {
+                if let Entry::Message(message) = entry {
+                    found.insert(message.id.name);
+                    // The app only shows the value, so a text with nothing but attributes is
+                    // missing.
+                    if message.value.is_some() {
+                        with_value.insert(message.id.name);
+                    }
+                }
+            }
 
             if language.complete {
-                for key in expected.difference(&found) {
+                for key in expected.difference(&with_value) {
                     problems.push(format!("locales/{}.ftl is missing `{key}`", language.tag));
                 }
             }
