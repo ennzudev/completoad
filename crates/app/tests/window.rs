@@ -38,7 +38,10 @@ impl App {
 
 #[test]
 fn the_window_opens_and_closing_it_ends_the_app() {
+    // Without its own folder, the test would open the library of whoever runs it.
+    let data = tempfile::tempdir().expect("a temporary folder can be created");
     let mut app = App(Command::new(env!("CARGO_BIN_EXE_completoad"))
+        .env("COMPLETOAD_DATA_DIR", data.path())
         .spawn()
         .expect("the app starts"));
 
@@ -57,6 +60,7 @@ fn the_window_opens_and_closing_it_ends_the_app() {
 
     let status = wait_for("the app to end", || app.exit_status());
     assert!(status.success(), "{status}");
+    assert!(data.path().join("library.db").is_file());
 }
 
 fn wait_for<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {

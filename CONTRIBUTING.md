@@ -28,6 +28,24 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
+### Where the app keeps its data
+
+In a debug build, the library is `library.db` in the `Completoad Dev` folder: in `%LOCALAPPDATA%` on Windows, `~/.local/share` on Linux and `~/Library/Application Support` on macOS. In release it is in `Completoad`, the folder of the app you use every day.
+
+`COMPLETOAD_DATA_DIR` replaces that folder. Set it before you run a branch in release, or to start with an empty library.
+
+In PowerShell:
+
+```powershell
+$env:COMPLETOAD_DATA_DIR = "$env:TEMP\completoad"; cargo run --release
+```
+
+In a Unix shell:
+
+```sh
+COMPLETOAD_DATA_DIR=/tmp/completoad cargo run --release
+```
+
 ## Add a language
 
 The texts are in `locales/`, one file per language, in the [Fluent](https://projectfluent.org/fluent/guide/) format. You do not need to change any screen.

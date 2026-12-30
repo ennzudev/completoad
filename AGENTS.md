@@ -4,7 +4,7 @@ Rules for anyone, person or agent, writing code in this repository.
 
 ## Commands
 
-- Open the app: `cargo run`. Add `--release` to measure it.
+- Open the app: `cargo run`. Add `--release` to measure it, and set `COMPLETOAD_DATA_DIR` to another folder first: in release it opens your real library, and the migrations of a branch would change it.
 - Test the core alone: `cargo test -p completoad-core`.
 - Test everything: `cargo test --workspace`. On Windows it opens the app's window.
 - Check before pushing: `cargo fmt --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`.
@@ -22,6 +22,12 @@ Rules for anyone, person or agent, writing code in this repository.
 - The core (storage, sync and languages) does not depend on GPUI. It must build and be tested without it.
 - GPUI is pinned to a commit in `Cargo.toml`. Do not move it without measuring the performance limits again.
 - Nothing assumes Windows in paths, key storage or shortcuts, even though Windows ships first.
+
+## Saved data
+
+- A migration that is already in `main` is never edited. Add another file in `crates/core/migrations/` and its line in `MIGRATIONS`, in `crates/core/src/library.rs`.
+- Every new migration has a test that starts from the version before it, with data in it.
+- Dates are saved as seconds since 1970, in UTC.
 
 ## Performance limits
 

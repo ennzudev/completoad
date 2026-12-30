@@ -11,11 +11,15 @@ publish = false
 
 [workspace.dependencies]
 completoad-core = { path = "crates/core" }
+# Not 7: GPUI already uses 6 on macOS and Linux, and the app would have both.
+dirs = "6"
 fluent-bundle = "0.16"
 fluent-syntax = "0.12"
 # GPUI is pinned to a commit because the published version, 0.3.0, uses 3.8% of a CPU core when
 # idle and this commit uses 1.2%. Measure again before moving it, and move both together.
 gpui = { git = "https://github.com/zed-industries/gpui", rev = "8033604e6b36262fd4548998ff5d0091d824ff37" }
 gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "8033604e6b36262fd4548998ff5d0091d824ff37" }
+rusqlite = { version = "0.44", features = ["bundled"] }
 sys-locale = "0.3"
+tempfile = "3"
 windows = "0.62"
