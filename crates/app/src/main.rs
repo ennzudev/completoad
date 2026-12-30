@@ -146,6 +146,8 @@ impl Colors {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     #[test]
@@ -183,15 +185,32 @@ mod tests {
     #[test]
     fn a_library_from_a_newer_version_asks_to_update_the_app() {
         let data = tempfile::tempdir().unwrap();
-        drop(open_library(Some(data.path().to_owned())));
-        // SQLite keeps `user_version` in these bytes: https://sqlite.org/fileformat.html
-        let file = data.path().join(LIBRARY_FILE);
-        let mut bytes = fs::read(&file).unwrap();
-        bytes[60..64].copy_from_slice(&1_000_u32.to_be_bytes());
-        fs::write(&file, bytes).unwrap();
+        library_with(data.path(), USER_VERSION, 1_000);
 
         let opened = open_library(Some(data.path().to_owned()));
         assert_eq!(library_text(opened), TextId::LibraryTooNew);
+    }
+
+    #[test]
+    fn a_database_of_another_program_does_not_open() {
+        let data = tempfile::tempdir().unwrap();
+        library_with(data.path(), APPLICATION_ID, 1);
+
+        let opened = open_library(Some(data.path().to_owned()));
+        assert_eq!(library_text(opened), TextId::LibraryUnavailable);
+    }
+
+    // Where SQLite keeps each number in the file: https://sqlite.org/fileformat.html
+    const USER_VERSION: usize = 60;
+    const APPLICATION_ID: usize = 68;
+
+    /// Creates a library in a folder and changes one of the numbers above.
+    fn library_with(folder: &Path, position: usize, value: u32) {
+        open_library(Some(folder.to_owned())).unwrap();
+        let file = folder.join(LIBRARY_FILE);
+        let mut bytes = fs::read(&file).unwrap();
+        bytes[position..position + 4].copy_from_slice(&value.to_be_bytes());
+        fs::write(&file, bytes).unwrap();
     }
 
     #[test]

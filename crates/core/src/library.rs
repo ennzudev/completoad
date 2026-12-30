@@ -3,13 +3,17 @@
 use std::{error, fmt, path::Path};
 
 use rusqlite::{
-    Connection, OptionalExtension, ToSql, TransactionBehavior,
+    Connection, OptionalExtension, ToSql, Transaction, TransactionBehavior,
     types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef},
 };
 
 /// Each one takes the library to its next version: the first one to version 1, and so on. Someone
 /// may have already run the ones in `main`, so those are never edited.
 const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_library.sql")];
+
+/// The `application_id` of a library, which tells it apart from the database of another program.
+/// It is "Toad" in ASCII, and the first migration writes it.
+const APPLICATION_ID: i32 = 0x546F_6164;
 
 /// An enum saved as text. Any other text in the file is an error when it is read.
 macro_rules! saved_as_text {
@@ -124,6 +128,8 @@ pub enum Progress {
 
 #[derive(Debug)]
 pub enum Error {
+    /// The file is a database of another program. It was not changed.
+    NotALibrary,
     /// A newer version of the app saved the library. The file was not changed.
     TooNew,
     /// The achievements of a game decide its medal, so nobody else can give it one.
@@ -139,6 +145,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NotALibrary => f.write_str("the file is a database of another program"),
             Self::TooNew => f.write_str("the library is from a newer version of the app"),
             Self::HasAchievements => f.write_str("the game has achievements"),
             Self::HasMedal => f.write_str("the game already has a medal"),
@@ -165,7 +172,7 @@ pub struct Library {
 
 impl Library {
     /// Opens the library in a file, and updates it if it is from an older version. If there is no
-    /// file, creates it in a folder that must exist.
+    /// file, or it is empty, creates the library. The folder must exist.
     pub fn open(path: &Path) -> Result<Self, Error> {
         Self::open_with(path, MIGRATIONS)
     }
@@ -305,9 +312,7 @@ impl Library {
 /// Runs the migrations a library is missing. If one fails, the library stays in the version before
 /// it.
 fn migrate(connection: &mut Connection, migrations: &[&str]) -> Result<(), Error> {
-    let version = |connection: &Connection| connection.pragma_query_one(None, "user_version");
-
-    let current: u32 = version(connection)?;
+    let current = version(&connection.transaction_with_behavior(TransactionBehavior::Deferred)?)?;
     for (next, migration) in (1..).zip(migrations).skip(current as usize) {
         let transaction = connection.transaction()?;
         // Another window may have run it while this one waited for its turn.
@@ -319,10 +324,34 @@ fn migrate(connection: &mut Connection, migrations: &[&str]) -> Result<(), Error
     }
 
     // It is read again because that window may also be a newer version of the app.
-    if version(connection)? as usize > migrations.len() {
+    let current = version(&connection.transaction_with_behavior(TransactionBehavior::Deferred)?)?;
+    if current as usize > migrations.len() {
         return Err(Error::TooNew);
     }
     Ok(())
+}
+
+/// The version of a library, which is 0 if the file has nothing yet.
+///
+/// It needs a transaction so that everything it reads is from the same moment. Otherwise, a library
+/// that another window is creating could look like the database of another program.
+fn version(transaction: &Transaction<'_>) -> Result<u32, Error> {
+    let mark: i32 = transaction.pragma_query_one(None, "application_id")?;
+    if mark == APPLICATION_ID {
+        return Ok(transaction.pragma_query_one(None, "user_version")?);
+    }
+
+    let version: i32 = transaction.pragma_query_one(None, "user_version")?;
+    let has_nothing: bool = transaction.query_one(
+        "SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema)",
+        [],
+        |row| row.get(0),
+    )?;
+    if mark == 0 && version == 0 && has_nothing {
+        Ok(0)
+    } else {
+        Err(Error::NotALibrary)
+    }
 }
 
 /// The medal to save after the achievements of a game change, or `None` to leave it as it is.
@@ -436,6 +465,23 @@ mod tests {
             .pragma_query_one(None, "user_version")
             .unwrap();
         version as usize
+    }
+
+    #[test]
+    fn a_library_keeps_its_mark() {
+        let folder = tempfile::tempdir().unwrap();
+        let (file, _) = library(&folder);
+
+        // Without going through `Library`, which would not open a file without the mark.
+        let mark = || -> i32 {
+            Connection::open(&file)
+                .unwrap()
+                .pragma_query_one(None, "application_id")
+                .unwrap()
+        };
+        assert_eq!(mark(), APPLICATION_ID);
+        Library::open(&file).unwrap();
+        assert_eq!(mark(), APPLICATION_ID);
     }
 
     #[test]

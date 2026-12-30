@@ -1,3 +1,6 @@
+-- Marks the file as a library: "Toad" in ASCII. `APPLICATION_ID` is the same number in the code.
+PRAGMA application_id = 1416585572;
+
 CREATE TABLE games (
     id INTEGER PRIMARY KEY,
     store TEXT NOT NULL,

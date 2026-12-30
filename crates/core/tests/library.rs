@@ -236,6 +236,51 @@ fn a_file_that_is_not_a_library_is_left_alone() {
     }
 }
 
+#[test]
+fn a_database_of_another_program_is_left_alone() {
+    // The version of another program says nothing about ours.
+    for version in [0, 1, 1_000, -1] {
+        let folder = Folder::new();
+        let other = folder.sql();
+        other
+            .execute_batch("CREATE TABLE notes (text TEXT); INSERT INTO notes VALUES ('a note');")
+            .unwrap();
+        other.pragma_update(None, "user_version", version).unwrap();
+        drop(other);
+
+        assert_left_alone(&folder.file(), |error| matches!(error, Error::NotALibrary));
+    }
+}
+
+#[test]
+fn a_database_of_another_program_is_left_alone_even_without_tables() {
+    for number in ["application_id", "user_version"] {
+        let folder = Folder::new();
+        folder.sql().pragma_update(None, number, 1).unwrap();
+
+        assert_left_alone(&folder.file(), |error| matches!(error, Error::NotALibrary));
+    }
+}
+
+#[test]
+fn an_empty_file_becomes_a_library() {
+    let no_bytes = Folder::new();
+    fs::write(no_bytes.file(), "").unwrap();
+    let no_tables = Folder::new();
+    no_tables
+        .sql()
+        .execute_batch("CREATE TABLE notes (text TEXT); DROP TABLE notes;")
+        .unwrap();
+    assert!(fs::metadata(no_tables.file()).unwrap().len() > 0);
+
+    for folder in [no_bytes, no_tables] {
+        let game = steam_game(&mut folder.open());
+        let games = folder.open().games().unwrap();
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].id, game);
+    }
+}
+
 fn assert_left_alone(file: &Path, expected: impl Fn(&Error) -> bool) {
     let before = fs::read(file).unwrap();
     let error = Library::open(file).expect_err("the library does not open");
