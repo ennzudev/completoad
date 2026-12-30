@@ -179,7 +179,8 @@ impl TextField {
                 .nth(dots)
                 .map_or(self.text.len(), |(index, _)| index)
         } else {
-            position
+            // A click can arrive before the text that changed is drawn.
+            self.text.floor_char_boundary(position)
         }
     }
 
@@ -821,6 +822,27 @@ mod tests {
             cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
             cx.simulate_keystrokes("delete");
             assert_eq!(text(&field, &cx), "ñaú");
+        }
+    }
+
+    #[gpui::test]
+    fn a_click_before_the_new_text_is_drawn_stays_inside_it(cx: &mut TestAppContext) {
+        for (new, expected) in [("", "x"), ("éé", "éxé")] {
+            let (field, mut cx) = field(false, cx);
+            cx.simulate_input("abc");
+            cx.run_until_parked_with_frame();
+            field.update_in(&mut cx, |field, window, cx| {
+                let painted = field.painted.as_ref().expect("the field was painted");
+                let position = painted.bounds.origin + point(painted.line.width(), px(5.));
+                field.set_text(new, cx);
+                let click = MouseDownEvent {
+                    position,
+                    ..MouseDownEvent::default()
+                };
+                field.on_mouse_down(&click, window, cx);
+                field.replace_selection("x", window, cx);
+                assert_eq!(field.text(), expected);
+            });
         }
     }
 
