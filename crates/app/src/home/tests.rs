@@ -350,6 +350,21 @@ fn the_fields_say_what_is_wrong_with_them(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_key_in_the_field_of_the_profile_does_not_leave_the_computer(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    app.write(KEY, KEY);
+    app.click("connect");
+    app.sees(&[
+        "Error",
+        "Completoad does not recognize that link. Paste the one that starts with \
+         steamcommunity.com/id/ or steamcommunity.com/profiles/.",
+        CONNECT,
+    ]);
+    assert!(app.steam.calls().is_empty(), "it asks Steam for nothing");
+    assert_eq!(app.saved_key(), None);
+}
+
+#[gpui::test]
 fn everything_works_with_the_keyboard(cx: &mut TestAppContext) {
     let mut app = App::new(cx);
     app.cx.simulate_input(KEY);

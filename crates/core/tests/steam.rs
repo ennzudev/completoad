@@ -1018,6 +1018,35 @@ fn a_profile_is_recognized_in_every_form() {
     }
 }
 
+/// The name of a profile goes in an address, and a key must not.
+#[test]
+fn a_key_is_not_the_name_of_a_profile() {
+    let digits = "1".repeat(32);
+    for key in [
+        KEY,
+        &KEY.to_lowercase(),
+        &KEY.to_uppercase(),
+        &format!("  {KEY}\n"),
+        &digits,
+    ] {
+        assert!(Key::parse(key).is_some(), "{key}");
+        assert_eq!(Profile::parse(key), None, "{key}");
+        let key = key.trim();
+        for link in [
+            format!("https://steamcommunity.com/id/{key}"),
+            format!("steamcommunity.com/id/{key}/games?tab=all"),
+        ] {
+            assert_eq!(Profile::parse(&link), None, "{link}");
+        }
+    }
+
+    let shorter = &KEY[1..];
+    let name = Profile::Name(shorter.to_owned());
+    assert_eq!(Profile::parse(shorter), Some(name.clone()));
+    let link = format!("https://steamcommunity.com/id/{shorter}");
+    assert_eq!(Profile::parse(&link), Some(name));
+}
+
 #[test]
 fn a_key_is_32_hexadecimal_digits_and_does_not_show_itself() {
     let key = Key::parse(&format!("  {KEY}\n")).unwrap();

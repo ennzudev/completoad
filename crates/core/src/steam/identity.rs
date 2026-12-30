@@ -65,7 +65,9 @@ impl Profile {
             && name
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte));
-        is_name.then(|| Self::Name(name.to_owned()))
+        // The name goes in an address, and someone can paste their key in the wrong field.
+        let is_key = Key::parse(name).is_some();
+        (is_name && !is_key).then(|| Self::Name(name.to_owned()))
     }
 }
 
