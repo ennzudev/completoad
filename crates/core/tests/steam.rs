@@ -1214,11 +1214,26 @@ fn a_key_is_not_the_name_of_a_profile() {
         }
     }
 
+    // Nor if there is something else next to it.
+    for text in [
+        format!("{KEY}{KEY}"),
+        format!("frog{KEY}"),
+        format!("{KEY}-frog"),
+        format!("{KEY}_frog"),
+    ] {
+        assert_eq!(Profile::parse(&text), None, "{text}");
+        let link = format!("https://steamcommunity.com/id/{text}");
+        assert_eq!(Profile::parse(&link), None, "{link}");
+    }
+
     let shorter = &KEY[1..];
-    let name = Profile::Name(shorter.to_owned());
-    assert_eq!(Profile::parse(shorter), Some(name.clone()));
-    let link = format!("https://steamcommunity.com/id/{shorter}");
-    assert_eq!(Profile::parse(&link), Some(name));
+    let in_two_parts = format!("{}-{}", &KEY[..20], &KEY[..20]);
+    for text in [shorter, &in_two_parts] {
+        let name = Profile::Name(text.to_owned());
+        assert_eq!(Profile::parse(text), Some(name.clone()));
+        let link = format!("https://steamcommunity.com/id/{text}");
+        assert_eq!(Profile::parse(&link), Some(name));
+    }
 }
 
 #[test]

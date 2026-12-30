@@ -2,6 +2,9 @@
 
 use std::fmt;
 
+/// How many hexadecimal digits a key has.
+const KEY_LENGTH: usize = 32;
+
 /// The Steam Web API key of a person. Whoever has it can use Steam in their name, so it does not
 /// show itself in a log or an error, and nothing but [`Key::reveal`] gives it.
 pub struct Key(String);
@@ -10,7 +13,7 @@ impl Key {
     /// `None` if the text does not have the form of a key: 32 hexadecimal digits.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
-        let is_key = text.len() == 32 && text.bytes().all(|byte| byte.is_ascii_hexdigit());
+        let is_key = text.len() == KEY_LENGTH && text.bytes().all(|byte| byte.is_ascii_hexdigit());
         is_key.then(|| Self(text.to_owned()))
     }
 
@@ -65,9 +68,13 @@ impl Profile {
             && name
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte));
-        // The name goes in an address, and someone can paste their key in the wrong field.
-        let is_key = Key::parse(name).is_some();
-        (is_name && !is_key).then(|| Self::Name(name.to_owned()))
+        // The name goes in an address, and someone can paste their key in the wrong field, twice or
+        // next to something else.
+        let has_a_key = name
+            .as_bytes()
+            .windows(KEY_LENGTH)
+            .any(|part| part.iter().all(u8::is_ascii_hexdigit));
+        (is_name && !has_a_key).then(|| Self::Name(name.to_owned()))
     }
 }
 
