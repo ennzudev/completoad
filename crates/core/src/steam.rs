@@ -290,6 +290,14 @@ impl<'a> Steam<'a> {
             localized_desc: Option<String>,
         }
         #[derive(Deserialize)]
+        struct Totals {
+            groups: Vec<Group>,
+        }
+        #[derive(Deserialize)]
+        struct Group {
+            total_achievements: u32,
+        }
+        #[derive(Deserialize)]
         struct Answer {
             playerstats: Player,
         }
@@ -323,7 +331,16 @@ impl<'a> Steam<'a> {
         let Ok(Envelope::<List> { response: list }) = call.read(&response) else {
             return Ok(None);
         };
-        if list.achievements.is_empty() {
+        // Some games without achievements, such as 407530, answer with an empty list instead of
+        // NO_ACHIEVEMENTS. It is only complete if their totals say so, and the person has none.
+        let total_is_zero = || {
+            let Ok(Envelope::<Totals> { response: list }) = call.read(&response) else {
+                return false;
+            };
+            let mut totals = list.groups.iter().map(|group| group.total_achievements);
+            !list.groups.is_empty() && totals.all(|total| total == 0)
+        };
+        if list.achievements.is_empty() && !total_is_zero() {
             return Ok(None);
         }
 

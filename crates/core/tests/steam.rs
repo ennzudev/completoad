@@ -87,6 +87,20 @@ impl FakeSteam {
         self
     }
 
+    /// Answers about every game as Steam does about some that have no achievements: it says that
+    /// there is a list, and the list is not there.
+    fn with_empty_lists(mut self, groups: Value, player: Value) -> Self {
+        self.instead = Some(Box::new(move |call, _, _| match call {
+            "GetGameAchievements" => Some(Ok(ok(json!({"response": {"groups": groups}})))),
+            "GetPlayerAchievements" => {
+                let body = json!({"playerstats": player});
+                Some(Ok(response(200, None, body.to_string())))
+            }
+            _ => None,
+        }));
+        self
+    }
+
     fn received(&self) -> MutexGuard<'_, Vec<Received>> {
         self.received.lock().unwrap()
     }
@@ -511,6 +525,97 @@ fn two_empty_lists_do_not_say_that_a_game_has_no_achievements() {
     folder.sync(&steam).unwrap();
     assert_eq!(folder.games(), []);
     assert_eq!(folder.left(), (0, 1));
+}
+
+#[test]
+fn an_empty_list_with_a_total_of_zero_is_a_game_without_achievements() {
+    let zero = || json!({"groupid": 0, "localized_name": "", "total_achievements": 0});
+    for groups in [json!([zero()]), json!([zero(), zero(), zero()])] {
+        for player in [
+            json!({"success": true}),
+            json!({"success": true, "achievements": []}),
+        ] {
+            let what = format!("{groups} and {player}");
+            let program = FakeGame {
+                kind: Some(6),
+                ..game(20, &[])
+            };
+            let folder = Folder::new();
+            let steam =
+                FakeSteam::new([game(10, &[]), program]).with_empty_lists(groups.clone(), player);
+            folder.sync(&steam).unwrap();
+
+            let games = folder.games();
+            let names: Vec<_> = games.iter().map(|game| game.name.as_str()).collect();
+            assert_eq!(names, ["Game 10"], "{what}: the program does not enter");
+            assert_eq!((games[0].achievements, games[0].medal), (0, None), "{what}");
+            assert_eq!(folder.left(), (0, 0), "{what}");
+        }
+    }
+}
+
+#[test]
+fn an_empty_list_is_incomplete_if_anything_says_that_there_are_achievements() {
+    let nothing = json!({"success": true});
+    let zero = json!([{"total_achievements": 0}]);
+    let one = json!({"apiname": "a", "achieved": 0, "unlocktime": 0});
+    for (groups, player) in [
+        (json!([{"total_achievements": 2}]), nothing.clone()),
+        (
+            json!([{"total_achievements": 0}, {"total_achievements": 2}]),
+            nothing.clone(),
+        ),
+        (
+            json!([{"total_achievements": 0}, {"groupid": 1}]),
+            nothing.clone(),
+        ),
+        (json!([{"groupid": 0}]), nothing.clone()),
+        (json!([]), nothing),
+        (
+            zero.clone(),
+            json!({"success": true, "achievements": [one]}),
+        ),
+        (zero.clone(), json!({"success": false})),
+        (zero, json!({})),
+    ] {
+        let what = format!("{groups} and {player}");
+        let folder = Folder::new();
+        let steam = FakeSteam::new([game(10, &[])]).with_empty_lists(groups, player);
+        folder.sync(&steam).unwrap();
+        assert_eq!(folder.games(), [], "{what}");
+        assert_eq!(folder.left(), (0, 1), "{what}");
+    }
+}
+
+#[test]
+fn an_empty_list_does_not_take_the_achievements_of_a_game() {
+    let folder = Folder::new();
+    folder.sync(&FakeSteam::new(three_games())).unwrap();
+    let before = folder.contents();
+
+    let steam = FakeSteam::new(three_games())
+        .with_empty_lists(json!([{"total_achievements": 0}]), json!({"success": true}));
+    folder.sync(&steam).unwrap();
+    assert_eq!(folder.contents(), before);
+    assert_eq!(folder.left(), (0, 2), "the third one never had any");
+}
+
+#[test]
+fn a_strange_group_does_not_matter_if_there_is_a_list() {
+    let folder = Folder::new();
+    let steam = FakeSteam::new([game(10, &[("a", true, LAST.0)])]).with(
+        "GetGameAchievements",
+        "10",
+        || {
+            Ok(ok(json!({"response": {
+                "groups": [{"total_achievements": "one"}],
+                "achievements": [{"internal_name": "a"}],
+            }})))
+        },
+    );
+    folder.sync(&steam).unwrap();
+    assert_eq!(folder.games()[0].medal, medal(DateSource::Store, LAST));
+    assert_eq!(folder.left(), (0, 0));
 }
 
 #[test]
