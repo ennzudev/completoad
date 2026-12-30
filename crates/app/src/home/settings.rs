@@ -234,6 +234,7 @@ impl Home {
             .id("key-problem")
             .mt(px(6.))
             .min_h(px(21.))
+            .max_w(px(465.))
             .text_size(px(14.))
             .font_weight(FontWeight::MEDIUM);
         let below = if form.checking {

@@ -29,6 +29,7 @@ use gpui::{
 };
 
 pub use menu::MENU_WIDTH;
+pub use view::ring;
 
 use closed::Closed;
 use connect::{Back, Connect};
