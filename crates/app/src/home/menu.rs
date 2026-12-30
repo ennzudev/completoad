@@ -18,7 +18,7 @@ use crate::{
 pub const MENU_WIDTH: Pixels = px(252.);
 
 /// How long the icon takes to turn once.
-const TURN: Duration = Duration::from_millis(1200);
+const TURN: Duration = Duration::from_secs(1);
 
 /// The colors of the menu that do not depend on the theme.
 struct Dark {
