@@ -95,7 +95,12 @@ impl Texts {
                 let pattern = bundle.get_message(id.key())?.value()?;
                 let mut errors = Vec::new();
                 let text = bundle.format_pattern(pattern, None, &mut errors);
-                debug_assert!(errors.is_empty(), "`{}`: {errors:?}", id.key());
+                debug_assert!(
+                    errors.is_empty(),
+                    "locales/{}.ftl: `{}`: {errors:?}",
+                    bundle.locales[0],
+                    id.key()
+                );
                 Some(text.into_owned())
             })
             .unwrap_or_else(|| panic!("locales/en.ftl is missing `{}`", id.key()))
