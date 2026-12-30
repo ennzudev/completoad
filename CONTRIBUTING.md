@@ -46,16 +46,22 @@ In a Unix shell:
 COMPLETOAD_DATA_DIR=/tmp/completoad cargo run --release
 ```
 
+### Where the app keeps your Steam key
+
+In the password store of the system, under a name that includes the data folder: `completoad:steam:<folder>`. A debug build, or one with another `COMPLETOAD_DATA_DIR`, asks for its own key and never uses or changes the one of the app you use every day.
+
+Deleting the folder does not delete the key. To do that, open Credential Manager on Windows, under Windows Credentials; Keychain Access on macOS; or the password manager of your desktop on Linux, and delete the entry with that name.
+
 ## Add a language
 
 The texts are in `locales/`, one file per language, in the [Fluent](https://projectfluent.org/fluent/guide/) format. You do not need to change any screen.
 
 1. Copy `locales/en.ftl` to `locales/<tag>.ftl`. The tag is the code of the language, such as `fr`, or `pt-BR` if it is only for one region.
-2. Translate what comes after each `=`. Do not change what comes before it. If you leave a text out, delete its line and the app will show it in English.
-3. Add one line to the list in `crates/core/src/i18n.rs`, with the tag and the name of the language in that language:
+2. Translate what comes after each `=`. Do not change what comes before it. If you leave a text out, delete its line and the app will show it in English. Keep names such as `{ $count }` as they are: the app puts a number there. When a text changes with that number, it has one line for each [plural form](https://projectfluent.org/fluent/guide/selectors.html), such as `[one]`. Use the forms of your language.
+3. Add one line to the list in `crates/core/src/i18n.rs`, with the tag, the name of the language in that language, and what it puts between the thousands of a number:
 
    ```rust
-   "fr", "Français", complete: false;
+   "fr", "Français", thousands: '\u{202f}', complete: false;
    ```
 
    `complete: true` makes the tests fail when a text is missing. English and Spanish use it. Leave it as `false` unless you plan to keep the language up to date.

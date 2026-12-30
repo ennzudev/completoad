@@ -9,7 +9,10 @@ use rusqlite::{
 
 /// Each one takes the library to its next version: the first one to version 1, and so on. Someone
 /// may have already run the ones in `main`, so those are never edited.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_library.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_library.sql"),
+    include_str!("../migrations/0002_steam.sql"),
+];
 
 /// The `application_id` of a library, which tells it apart from the database of another program.
 /// It is "Toad" in ASCII, and the first migration writes it.
@@ -80,6 +83,10 @@ pub struct Game {
     /// What the store calls it. Another store can use the same one for another game.
     pub store_id: String,
     pub name: String,
+    /// `None` when the store does not say.
+    pub playtime_minutes: Option<u32>,
+    /// Whether the store still lists it. If not, it keeps its achievements and its medal.
+    pub in_library: bool,
     pub medal: Option<Medal>,
     /// How many achievements it has.
     pub achievements: u32,
@@ -113,7 +120,10 @@ impl Medal {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Achievement {
     pub store_id: String,
+    /// Empty when the store does not say. The library keeps the one it had, or uses the id.
     pub name: String,
+    /// `None` when the store does not say. The library keeps the one it had.
+    pub description: Option<String>,
     pub progress: Progress,
 }
 
@@ -124,6 +134,29 @@ pub enum Progress {
         /// `None` when the store does not say when.
         at: Option<Timestamp>,
     },
+}
+
+/// A game that the store lists, before its achievements are known.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedGame {
+    pub store_id: String,
+    /// Empty when the store does not say. The library keeps the one it had, or uses the id.
+    pub name: String,
+    /// `None` when the store does not say. The library keeps the ones it had.
+    pub playtime_minutes: Option<u32>,
+    /// Whether it is a program and not a game. It only enters the library if it has achievements.
+    pub program: bool,
+}
+
+/// What the library knows about the sync of a store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncState {
+    /// What the store calls the account that the games are from. `None` before the first sync.
+    pub account: Option<String>,
+    /// How many games the sync has left.
+    pub left: u32,
+    /// How many games stayed as they were because their achievements arrived incomplete.
+    pub incomplete: u32,
 }
 
 #[derive(Debug)]
@@ -138,6 +171,12 @@ pub enum Error {
     NoMedal,
     /// The date of the medal is exact, so it cannot be changed.
     DateFromStore,
+    /// The library already has the games of another account of the store.
+    OtherAccount,
+    /// The store lists no games, which would take every game out of the library.
+    NoGames,
+    /// The list of achievements is empty, but the game already has some.
+    AchievementsMissing,
     /// SQLite could not do it, or the file has something this version does not understand.
     Sqlite(rusqlite::Error),
 }
@@ -151,6 +190,9 @@ impl fmt::Display for Error {
             Self::HasMedal => f.write_str("the game already has a medal"),
             Self::NoMedal => f.write_str("the game does not have a medal"),
             Self::DateFromStore => f.write_str("the store gave the date of the medal"),
+            Self::OtherAccount => f.write_str("the library belongs to another account"),
+            Self::NoGames => f.write_str("the list of games is empty"),
+            Self::AchievementsMissing => f.write_str("the list of achievements is empty"),
             Self::Sqlite(error) => error.fmt(f),
         }
     }
@@ -186,27 +228,23 @@ impl Library {
         Ok(Self { connection })
     }
 
-    /// Adds a game, or changes its name if it is already there.
+    /// Adds a game, or changes its name if it is already there. An empty name changes nothing, and a
+    /// new game takes its id instead.
     pub fn save_game(&mut self, store: Store, store_id: &str, name: &str) -> Result<GameId, Error> {
-        // Not `query_row`: it stops at the first row and ignores an error that comes after it, such
-        // as a full disk.
-        let id = self.connection.query_one(
-            "INSERT INTO games (store, store_id, name) VALUES (?1, ?2, ?3)
-             ON CONFLICT (store, store_id) DO UPDATE SET name = excluded.name
-             RETURNING id",
-            (store, store_id, name),
-            |row| row.get(0),
-        )?;
-        Ok(GameId(id))
+        Ok(save_game(&self.connection, store, store_id, name)?)
     }
 
     /// Saves the achievements of a game, and gives it its medal if they are all unlocked.
     ///
     /// `all` must be the complete list. A medal is never taken away, so if the pending ones are left
-    /// out the first time, the game stays completed forever.
+    /// out, the game stays completed forever.
     ///
-    /// What was known is never lost: an unlocked achievement does not go back to pending, a date is
-    /// not forgotten, and an achievement that is not in the list stays as it was.
+    /// An achievement that is not in the list was removed by the store, and only counts if it was
+    /// unlocked. It counts again if it comes back.
+    ///
+    /// What was known is never lost: an unlocked achievement does not go back to pending, and a
+    /// date, a name or a description is not forgotten. If the game has achievements, an empty list
+    /// is an error.
     pub fn save_achievements(
         &mut self,
         game: GameId,
@@ -214,33 +252,138 @@ impl Library {
         now: Timestamp,
     ) -> Result<(), Error> {
         let transaction = self.connection.transaction()?;
-        for achievement in all {
-            let (unlocked, at) = match achievement.progress {
-                Progress::Pending => (false, None),
-                Progress::Unlocked { at } => (true, at),
-            };
+        save_achievements(&transaction, game, all, now)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Starts a sync with every game that the store lists, and forgets what the one before had left.
+    ///
+    /// The games that are not in the list are marked as out of the library.
+    pub fn start_sync(
+        &mut self,
+        store: Store,
+        account: &str,
+        listed: &[ListedGame],
+    ) -> Result<(), Error> {
+        if listed.is_empty() {
+            return Err(Error::NoGames);
+        }
+        let transaction = self.connection.transaction()?;
+        match self::account(&transaction, store)? {
+            Some(saved) if saved != account => return Err(Error::OtherAccount),
+            Some(_) => {}
+            None => {
+                transaction.execute(
+                    "INSERT INTO accounts (store, store_id) VALUES (?1, ?2)",
+                    (store, account),
+                )?;
+            }
+        }
+        transaction.execute("DELETE FROM sync_queue WHERE store = ?1", [store])?;
+        for game in listed {
             transaction.execute(
-                "INSERT INTO achievements (game_id, store_id, name, unlocked, unlocked_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (game_id, store_id) DO UPDATE SET
-                     name = excluded.name,
-                     unlocked = max(unlocked, excluded.unlocked),
-                     unlocked_at = coalesce(excluded.unlocked_at, unlocked_at)",
+                // The name is shown while the game arrives, so it is never empty here.
+                "INSERT INTO sync_queue (store, store_id, name, playtime_minutes, program)
+                 VALUES (?1, ?2, coalesce(
+                     nullif(?3, ''),
+                     (SELECT name FROM games WHERE store = ?1 AND store_id = ?2),
+                     ?2
+                 ), ?4, ?5)",
                 (
-                    game.0,
-                    &achievement.store_id,
-                    &achievement.name,
-                    unlocked,
-                    at.map(|at| at.0),
+                    store,
+                    &game.store_id,
+                    &game.name,
+                    game.playtime_minutes,
+                    game.program,
                 ),
             )?;
         }
-        let saved = achievements(&transaction, game)?;
-        if let Some(medal) = earned_medal(medal(&transaction, game)?, &saved, now) {
-            save_medal(&transaction, game, medal)?;
-        }
+        transaction.execute(
+            "UPDATE games SET in_library = EXISTS (
+                 SELECT 1 FROM sync_queue
+                 WHERE sync_queue.store = games.store AND sync_queue.store_id = games.store_id
+             )
+             WHERE store = ?1",
+            [store],
+        )?;
         transaction.commit()?;
         Ok(())
+    }
+
+    /// The next game of the sync, or `None` if it has none left. The incomplete ones wait for the
+    /// next sync.
+    pub fn next_to_sync(&self, store: Store) -> Result<Option<ListedGame>, Error> {
+        Ok(self
+            .connection
+            .query_one(
+                "SELECT store_id, name, playtime_minutes, program FROM sync_queue
+                 WHERE store = ?1 AND NOT incomplete ORDER BY id LIMIT 1",
+                [store],
+                |row| {
+                    Ok(ListedGame {
+                        store_id: row.get("store_id")?,
+                        name: row.get("name")?,
+                        playtime_minutes: row.get("playtime_minutes")?,
+                        program: row.get("program")?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Saves a game of the sync with its achievements, and takes it off the ones left.
+    ///
+    /// `all` must be the complete list, as in [`Library::save_achievements`]. A program without
+    /// achievements does not enter the library, but it is not taken out if it was already there.
+    pub fn finish_game(
+        &mut self,
+        store: Store,
+        game: &ListedGame,
+        all: &[Achievement],
+        now: Timestamp,
+    ) -> Result<(), Error> {
+        let transaction = self.connection.transaction()?;
+        if !all.is_empty() || !game.program || has_game(&transaction, store, &game.store_id)? {
+            let id = save_game(&transaction, store, &game.store_id, &game.name)?;
+            transaction.execute(
+                "UPDATE games SET playtime_minutes = coalesce(?2, playtime_minutes) WHERE id = ?1",
+                (id.0, game.playtime_minutes),
+            )?;
+            save_achievements(&transaction, id, all, now)?;
+        }
+        transaction.execute(
+            "DELETE FROM sync_queue WHERE store = ?1 AND store_id = ?2",
+            (store, &game.store_id),
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Leaves a game of the sync as it was, until the next sync.
+    pub fn leave_incomplete(&mut self, store: Store, store_id: &str) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE sync_queue SET incomplete = 1 WHERE store = ?1 AND store_id = ?2",
+            (store, store_id),
+        )?;
+        Ok(())
+    }
+
+    pub fn sync_state(&self, store: Store) -> Result<SyncState, Error> {
+        Ok(self.connection.query_one(
+            "SELECT (SELECT store_id FROM accounts WHERE store = ?1) AS account,
+                 count(*) FILTER (WHERE NOT incomplete) AS left_to_sync,
+                 count(*) FILTER (WHERE incomplete) AS incomplete
+             FROM sync_queue WHERE store = ?1",
+            [store],
+            |row| {
+                Ok(SyncState {
+                    account: row.get("account")?,
+                    left: row.get("left_to_sync")?,
+                    incomplete: row.get("incomplete")?,
+                })
+            },
+        )?)
     }
 
     /// Gives a medal to a game without achievements, on the date the person says.
@@ -270,16 +413,19 @@ impl Library {
         Ok(())
     }
 
-    /// Every game, in the order they were added.
+    /// Every game, in the order they were added. Of the achievements that the store removed, it only
+    /// counts the unlocked ones.
     pub fn games(&self) -> Result<Vec<Game>, Error> {
         let mut statement = self.connection.prepare(
             "SELECT games.id, games.store, games.store_id, games.name,
+                 games.playtime_minutes, games.in_library,
                  medals.awarded_at, medals.date_source,
                  count(achievements.id) AS achievements,
                  count(achievements.id) FILTER (WHERE achievements.unlocked) AS unlocked
              FROM games
              LEFT JOIN medals ON medals.game_id = games.id
              LEFT JOIN achievements ON achievements.game_id = games.id
+                 AND (achievements.unlocked OR NOT achievements.removed)
              GROUP BY games.id
              ORDER BY games.id",
         )?;
@@ -289,6 +435,8 @@ impl Library {
                 store: row.get("store")?,
                 store_id: row.get("store_id")?,
                 name: row.get("name")?,
+                playtime_minutes: row.get("playtime_minutes")?,
+                in_library: row.get("in_library")?,
                 medal: match row.get("awarded_at")? {
                     Some(at) => Some(Medal {
                         awarded_at: Timestamp(at),
@@ -303,7 +451,8 @@ impl Library {
         Ok(games.collect::<Result<_, _>>()?)
     }
 
-    /// The achievements of a game, in the order they were added.
+    /// The achievements of a game, in the order they were added. Of the ones that the store removed,
+    /// it only has the unlocked ones.
     pub fn achievements(&self, game: GameId) -> Result<Vec<Achievement>, Error> {
         Ok(achievements(&self.connection, game)?)
     }
@@ -389,16 +538,99 @@ fn earned_medal(
     }
 }
 
+fn account(connection: &Connection, store: Store) -> rusqlite::Result<Option<String>> {
+    connection
+        .query_one(
+            "SELECT store_id FROM accounts WHERE store = ?1",
+            [store],
+            |row| row.get(0),
+        )
+        .optional()
+}
+
+fn has_game(connection: &Connection, store: Store, store_id: &str) -> rusqlite::Result<bool> {
+    connection.query_one(
+        "SELECT EXISTS (SELECT 1 FROM games WHERE store = ?1 AND store_id = ?2)",
+        (store, store_id),
+        |row| row.get(0),
+    )
+}
+
+fn save_game(
+    connection: &Connection,
+    store: Store,
+    store_id: &str,
+    name: &str,
+) -> rusqlite::Result<GameId> {
+    // Not `query_row`: it stops at the first row and ignores an error that comes after it, such as
+    // a full disk.
+    let id = connection.query_one(
+        "INSERT INTO games (store, store_id, name) VALUES (?1, ?2, coalesce(nullif(?3, ''), ?2))
+         ON CONFLICT (store, store_id) DO UPDATE SET name = coalesce(nullif(?3, ''), name)
+         RETURNING id",
+        (store, store_id, name),
+        |row| row.get(0),
+    )?;
+    Ok(GameId(id))
+}
+
+/// It takes a transaction because, if it fails halfway, what it did must be undone.
+fn save_achievements(
+    transaction: &Transaction<'_>,
+    game: GameId,
+    all: &[Achievement],
+    now: Timestamp,
+) -> Result<(), Error> {
+    // The ones in the list lose the mark below.
+    let known = transaction.execute(
+        "UPDATE achievements SET removed = 1 WHERE game_id = ?1",
+        [game.0],
+    )?;
+    if all.is_empty() && known > 0 {
+        return Err(Error::AchievementsMissing);
+    }
+    for achievement in all {
+        let (unlocked, at) = match achievement.progress {
+            Progress::Pending => (false, None),
+            Progress::Unlocked { at } => (true, at),
+        };
+        transaction.execute(
+            "INSERT INTO achievements (game_id, store_id, name, description, unlocked, unlocked_at)
+             VALUES (?1, ?2, coalesce(nullif(?3, ''), ?2), ?4, ?5, ?6)
+             ON CONFLICT (game_id, store_id) DO UPDATE SET
+                 name = coalesce(nullif(?3, ''), name),
+                 description = coalesce(excluded.description, description),
+                 unlocked = max(unlocked, excluded.unlocked),
+                 unlocked_at = coalesce(excluded.unlocked_at, unlocked_at),
+                 removed = 0",
+            (
+                game.0,
+                &achievement.store_id,
+                &achievement.name,
+                &achievement.description,
+                unlocked,
+                at.map(|at| at.0),
+            ),
+        )?;
+    }
+    let saved = achievements(transaction, game)?;
+    if let Some(medal) = earned_medal(medal(transaction, game)?, &saved, now) {
+        save_medal(transaction, game, medal)?;
+    }
+    Ok(())
+}
+
 fn achievements(connection: &Connection, game: GameId) -> rusqlite::Result<Vec<Achievement>> {
     connection
         .prepare(
-            "SELECT store_id, name, unlocked, unlocked_at FROM achievements
-             WHERE game_id = ?1 ORDER BY id",
+            "SELECT store_id, name, description, unlocked, unlocked_at FROM achievements
+             WHERE game_id = ?1 AND (unlocked OR NOT removed) ORDER BY id",
         )?
         .query_map([game.0], |row| {
             Ok(Achievement {
                 store_id: row.get("store_id")?,
                 name: row.get("name")?,
+                description: row.get("description")?,
                 progress: if row.get("unlocked")? {
                     Progress::Unlocked {
                         at: row.get::<_, Option<_>>("unlocked_at")?.map(Timestamp),

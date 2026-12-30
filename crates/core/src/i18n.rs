@@ -1,6 +1,6 @@
 //! The languages of the app and the texts written in them.
 
-use fluent_bundle::{FluentBundle, FluentResource};
+use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
 
 /// A language the app can be shown in.
 pub struct Language {
@@ -11,41 +11,60 @@ pub struct Language {
     /// Whether it must have every text. A text missing from any other language is shown in English.
     pub complete: bool,
     source: &'static str,
+    /// What it writes between the thousands of a number.
+    thousands: char,
+    /// Sets that separator in its texts. Fluent takes a function that cannot keep a value, so there
+    /// is one for each separator.
+    group_thousands: fn(&mut FluentBundle<FluentResource>),
 }
 
 macro_rules! languages {
-    ($($tag:literal, $name:literal, complete: $complete:literal;)+) => {
+    ($($tag:literal, $name:literal, thousands: $thousands:literal, complete: $complete:literal;)+) => {
         /// Every language of the app. The first one is English, which the others fall back to.
         pub const LANGUAGES: &[Language] = &[$(Language {
             tag: $tag,
             name: $name,
             complete: $complete,
             source: include_str!(concat!("../../../locales/", $tag, ".ftl")),
+            thousands: $thousands,
+            group_thousands: group_thousands::<$thousands>,
         },)+];
     };
 }
 
 // To add a language, create `locales/<tag>.ftl` and add its line here.
 languages! {
-    "en", "English", complete: true;
-    "es", "Español", complete: true;
+    "en", "English", thousands: ',', complete: true;
+    "es", "Español", thousands: ',', complete: true;
 }
 
 macro_rules! text_ids {
-    ($($id:ident => $key:literal,)+) => {
-        /// A text of the app. Each one is a message in the files of `locales/`.
+    ($($id:ident $({ $($variable:ident),+ })? => $key:literal,)+) => {
+        /// A text of the app. Each one is a message in the files of `locales/`, and its fields are
+        /// the variables that the message can use.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum TextId {
-            $($id,)+
+            $($id $({ $($variable: u32),+ })?,)+
         }
 
         impl TextId {
+            /// Every text, with the same number in all of its variables.
             #[cfg(test)]
-            const ALL: &[TextId] = &[$(TextId::$id,)+];
+            fn all(number: u32) -> Vec<TextId> {
+                vec![$(TextId::$id $({ $($variable: number),+ })?,)+]
+            }
 
             fn key(self) -> &'static str {
                 match self {
-                    $(TextId::$id => $key,)+
+                    $(TextId::$id $({ $($variable: _),+ })? => $key,)+
+                }
+            }
+
+            fn variables(self) -> Vec<(&'static str, u32)> {
+                match self {
+                    $(TextId::$id $({ $($variable),+ })? => {
+                        vec![$($((stringify!($variable), $variable)),+)?]
+                    })+
                 }
             }
         }
@@ -57,10 +76,61 @@ text_ids! {
     LibraryEmpty => "library-empty",
     LibraryTooNew => "library-too-new",
     LibraryUnavailable => "library-unavailable",
+
+    ConnectTitle => "connect-title",
+    ConnectIntro => "connect-intro",
+    ConnectNoteKey => "connect-note-key",
+    ConnectNoteData => "connect-note-data",
+    ConnectStepOpen => "connect-step-open",
+    ConnectOpenPage => "connect-open-page",
+    ConnectStepRegister => "connect-step-register",
+    ConnectKey => "connect-key",
+    ConnectProfile => "connect-profile",
+    ConnectProfileHelp => "connect-profile-help",
+    ConnectSubmit => "connect-submit",
+    ConnectChecking => "connect-checking",
+
+    ImportTitle => "import-title",
+    ImportProgress { done, total } => "import-progress",
+    ImportNote => "import-note",
+    ImportPause { seconds } => "import-pause",
+
+    ReadyTitle => "ready-title",
+    ReadyGames { count } => "ready-games",
+    ReadyCompleted { count } => "ready-completed",
+    ReadyAchievements { count } => "ready-achievements",
+    GamesLeft { count } => "games-left",
+    GamesIncomplete { count } => "games-incomplete",
+
+    ButtonCancel => "button-cancel",
+    ButtonSync => "button-sync",
+    ButtonChangeKey => "button-change-key",
+    ButtonRetry => "button-retry",
+    ButtonContinue => "button-continue",
+
+    NoticeError => "notice-error",
+    NoticeWarning => "notice-warning",
+    NoticeWait => "notice-wait",
+
+    ProblemKeyMalformed => "problem-key-malformed",
+    ProblemProfileUnrecognized => "problem-profile-unrecognized",
+    ProblemProfileNotFound => "problem-profile-not-found",
+    ProblemOtherAccount => "problem-other-account",
+    ProblemKeyRejected => "problem-key-rejected",
+    ProblemProfilePrivate => "problem-profile-private",
+    ProblemOffline => "problem-offline",
+    ProblemOfflineLeft { count } => "problem-offline-left",
+    ProblemSteamDown => "problem-steam-down",
+    ProblemSteamDownLeft { count } => "problem-steam-down-left",
+    ProblemKeyNotSaved => "problem-key-not-saved",
+    ProblemLibraryNotSaved => "problem-library-not-saved",
+    ProblemBusy { count } => "problem-busy",
 }
 
 /// The texts of the app in one language.
 pub struct Texts {
+    tag: &'static str,
+    thousands: char,
     /// The chosen language, then English.
     bundles: [FluentBundle<FluentResource>; 2],
 }
@@ -85,18 +155,31 @@ impl Texts {
         // The files are part of the binary and a test loads each one, so this only fails while
         // someone is editing a file.
         Self {
+            tag: chosen.tag,
+            thousands: chosen.thousands,
             bundles: [chosen, english]
                 .map(|language| load(language).unwrap_or_else(|error| panic!("{error}"))),
         }
     }
 
+    /// The tag of the chosen language, such as `es`. It may be shorter than the one asked for.
+    pub fn tag(&self) -> &'static str {
+        self.tag
+    }
+
+    /// A number on its own, such as `8,204`.
+    pub fn number(&self, number: u32) -> String {
+        with_thousands(&number.to_string(), self.thousands)
+    }
+
     pub fn get(&self, id: TextId) -> String {
+        let variables: FluentArgs = id.variables().into_iter().collect();
         self.bundles
             .iter()
             .find_map(|bundle| {
                 let pattern = bundle.get_message(id.key())?.value()?;
                 let mut errors = Vec::new();
-                let text = bundle.format_pattern(pattern, None, &mut errors);
+                let text = bundle.format_pattern(pattern, Some(&variables), &mut errors);
                 debug_assert!(
                     errors.is_empty(),
                     "locales/{}.ftl: `{}`: {errors:?}",
@@ -115,10 +198,33 @@ fn load(language: &Language) -> Result<FluentBundle<FluentResource>, String> {
         .parse()
         .map_err(|error| format!("`{}` is not a language tag: {error}", language.tag))?;
     let mut bundle = FluentBundle::new(vec![tag]);
+    // The variables are all numbers, so they need no marks to keep them apart from text that is
+    // written in the other direction.
+    bundle.set_use_isolating(false);
+    (language.group_thousands)(&mut bundle);
     bundle
         .add_resource(parse(language)?)
         .map_err(|errors| format!("locales/{}.ftl: {errors:?}", language.tag))?;
     Ok(bundle)
+}
+
+fn group_thousands<const SEPARATOR: char>(bundle: &mut FluentBundle<FluentResource>) {
+    bundle.set_formatter(Some(|value, _| match value {
+        FluentValue::Number(number) => Some(with_thousands(&number.as_string(), SEPARATOR)),
+        _ => None,
+    }));
+}
+
+/// Puts the separator between each three digits of a whole number.
+fn with_thousands(digits: &str, separator: char) -> String {
+    let mut text = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            text.push(separator);
+        }
+        text.push(digit);
+    }
+    text
 }
 
 fn parse(language: &Language) -> Result<FluentResource, String> {
@@ -156,6 +262,8 @@ mod tests {
             name: tag,
             complete: false,
             source,
+            thousands: '.',
+            group_thousands: group_thousands::<'.'>,
         }
     }
 
@@ -222,6 +330,68 @@ mod tests {
     }
 
     #[test]
+    fn the_tag_is_the_one_of_the_chosen_language() {
+        for (asked, chosen) in [
+            ("es-MX", "es"),
+            ("ES", "es"),
+            ("en-GB", "en"),
+            ("qaa", "en"),
+        ] {
+            assert_eq!(Texts::for_tag(asked).tag(), chosen, "{asked}");
+        }
+    }
+
+    #[test]
+    fn numbers_have_the_separator_of_their_language() {
+        for tag in ["en", "es"] {
+            let texts = Texts::for_tag(tag);
+            for (number, expected) in [
+                (0, "0"),
+                (999, "999"),
+                (8_204, "8,204"),
+                (1_234_567, "1,234,567"),
+            ] {
+                assert_eq!(texts.number(number), expected);
+                let text = texts.get(TextId::GamesLeft { count: number });
+                assert!(
+                    text.split(' ').any(|word| word == expected),
+                    "{expected}: {text}"
+                );
+            }
+        }
+
+        let languages = languages_with([language("qaa", "games-left = { $count }")]);
+        let texts = Texts::from_languages(&languages, "qaa");
+        assert_eq!(texts.get(TextId::GamesLeft { count: 8_204 }), "8.204");
+        assert_eq!(texts.number(8_204), "8.204");
+    }
+
+    #[test]
+    fn one_uses_the_singular() {
+        for tag in ["en", "es"] {
+            let texts = Texts::for_tag(tag);
+            let differs = |text: fn(u32) -> TextId| {
+                let one = texts.get(text(1));
+                assert_ne!(one, texts.get(text(2)).replace('2', "1"), "{tag}");
+            };
+            differs(|count| TextId::GamesLeft { count });
+            differs(|count| TextId::ProblemBusy { count });
+            differs(|count| TextId::ProblemOfflineLeft { count });
+            differs(|count| TextId::ProblemSteamDownLeft { count });
+            differs(|count| TextId::GamesIncomplete { count });
+            differs(|count| TextId::ReadyGames { count });
+            differs(|count| TextId::ReadyAchievements { count });
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "locales/qaa.ftl: `games-left`")]
+    fn a_variable_that_the_text_does_not_have_is_an_error() {
+        let languages = languages_with([language("qaa", "games-left = { $cuont }")]);
+        Texts::from_languages(&languages, "qaa").get(TextId::GamesLeft { count: 1 });
+    }
+
+    #[test]
     fn a_malformed_file_is_reported_by_name() {
         let error = load(&language("qaa", "app-name = Completoad\nlibrary-empty\n"))
             .err()
@@ -258,7 +428,7 @@ mod tests {
 
     #[test]
     fn every_file_has_the_texts_of_the_app() {
-        let expected: BTreeSet<_> = TextId::ALL.iter().map(|id| id.key()).collect();
+        let expected: BTreeSet<_> = TextId::all(1).into_iter().map(TextId::key).collect();
         let mut problems = Vec::new();
 
         for language in LANGUAGES {
@@ -296,8 +466,10 @@ mod tests {
     fn every_text_can_be_shown_in_every_language() {
         for language in LANGUAGES {
             let texts = Texts::for_tag(language.tag);
-            for id in TextId::ALL {
-                assert!(!texts.get(*id).is_empty(), "{id:?} in {}", language.tag);
+            for number in [0, 1, 2, 5, 1_000_000] {
+                for id in TextId::all(number) {
+                    assert!(!texts.get(id).is_empty(), "{id:?} in {}", language.tag);
+                }
             }
         }
     }
