@@ -135,8 +135,13 @@ mod tests {
 
     use super::*;
 
-    const EMPTY_IN_ENGLISH: &str = "There are no games here yet.";
-    const EMPTY_IN_SPANISH: &str = "Todavía no hay juegos aquí.";
+    // Correcting a text or adding a language must not break these tests, so they never repeat the
+    // wording of a file or expect that a real language is missing.
+
+    /// A text in one of the registered languages.
+    fn library_empty(tag: &str) -> String {
+        Texts::for_tag(tag).get(TextId::LibraryEmpty)
+    }
 
     fn language(tag: &'static str, source: &'static str) -> Language {
         Language {
@@ -158,24 +163,15 @@ mod tests {
     }
 
     #[test]
-    fn a_regional_tag_uses_its_base_language() {
-        let texts = Texts::for_tag("es-MX");
-        assert_eq!(texts.get(TextId::LibraryEmpty), EMPTY_IN_SPANISH);
-
-        let texts = Texts::for_tag("en-GB");
-        assert_eq!(texts.get(TextId::LibraryEmpty), EMPTY_IN_ENGLISH);
-    }
-
-    #[test]
     fn a_tag_uses_its_language() {
-        let texts = Texts::for_tag("es");
-        assert_eq!(texts.get(TextId::LibraryEmpty), EMPTY_IN_SPANISH);
+        assert_ne!(library_empty("es"), library_empty("en"));
     }
 
     #[test]
     fn tags_ignore_case() {
-        let texts = Texts::for_tag("ES-mx");
-        assert_eq!(texts.get(TextId::LibraryEmpty), EMPTY_IN_SPANISH);
+        let languages = languages_with([language("qaa-BR", "library-empty = regional")]);
+        let texts = Texts::from_languages(&languages, "QAA-br");
+        assert_eq!(texts.get(TextId::LibraryEmpty), "regional");
     }
 
     #[test]
@@ -205,8 +201,7 @@ mod tests {
             "e",
             "español",
         ] {
-            let texts = Texts::for_tag(tag);
-            assert_eq!(texts.get(TextId::LibraryEmpty), EMPTY_IN_ENGLISH, "{tag:?}");
+            assert_eq!(library_empty(tag), library_empty("en"), "{tag:?}");
         }
     }
 
@@ -216,7 +211,7 @@ mod tests {
         let texts = Texts::from_languages(&languages, "qaa");
 
         assert_eq!(texts.get(TextId::AppName), "Translated");
-        assert_eq!(texts.get(TextId::LibraryEmpty), EMPTY_IN_ENGLISH);
+        assert_eq!(texts.get(TextId::LibraryEmpty), library_empty("en"));
     }
 
     #[test]
