@@ -1,5 +1,6 @@
 //! The colors of the app, in light and in dark.
 
+use completoad_core::library::Theme;
 use gpui::{App, Global, Rgba, WindowAppearance, rgb};
 
 /// The ones that the app is using. Every part of the window reads them from here.
@@ -28,6 +29,28 @@ impl Global for Colors {}
 impl Colors {
     pub fn of(cx: &App) -> Self {
         *cx.global()
+    }
+
+    /// Changes the colors, and the frame of the window where the system draws it.
+    pub fn use_theme(theme: Theme, cx: &mut App) {
+        cx.set_window_appearance(match theme {
+            Theme::System => None,
+            Theme::Light => Some(WindowAppearance::Light),
+            Theme::Dark => Some(WindowAppearance::Dark),
+        });
+        Self::follow(theme, cx.window_appearance(), cx);
+    }
+
+    /// The system can only change the colors of someone who chose to have the same ones. Not every
+    /// system lets the app change the appearance of its window, so the one that the person chose
+    /// goes first.
+    pub fn follow(theme: Theme, system: WindowAppearance, cx: &mut App) {
+        cx.set_global(Self::for_appearance(match theme {
+            Theme::System => system,
+            Theme::Light => WindowAppearance::Light,
+            Theme::Dark => WindowAppearance::Dark,
+        }));
+        cx.refresh_windows();
     }
 
     pub fn for_appearance(appearance: WindowAppearance) -> Self {

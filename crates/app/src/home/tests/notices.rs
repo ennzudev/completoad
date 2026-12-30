@@ -1,6 +1,9 @@
 //! What the menu says after a sync, and where its button goes.
 
-use completoad_core::{library, steam};
+use completoad_core::{
+    library::{self, Theme},
+    steam,
+};
 
 use super::{super::sync::Done, *};
 
@@ -491,8 +494,10 @@ fn the_keyboard_reaches_the_whole_menu(cx: &mut TestAppContext) {
     // Sync, Settings.
     app.cx.simulate_keystrokes("tab tab tab tab tab enter");
     app.sees(&["Stores"]);
-    // Change key.
-    app.cx.simulate_keystrokes("tab enter");
+    // Light, Dark, Same as the system, Change key.
+    app.cx.simulate_keystrokes("tab tab enter");
+    assert_eq!(app.saved_theme(), Theme::Dark);
+    app.cx.simulate_keystrokes("tab tab enter");
     app.sees(&["New Steam key"]);
     // Paste, Save, Cancel.
     app.cx.simulate_keystrokes("tab tab enter");

@@ -121,7 +121,7 @@ impl Home {
                     .child(title)
                     .child(
                         div()
-                            .max_w(px(406.))
+                            .max_w(px(421.))
                             .mb(px(18.))
                             .text_color(colors.muted)
                             .child(self.text(TextId::EmptyConnect)),
@@ -200,7 +200,7 @@ impl Home {
             ..Default::default()
         };
         div()
-            .id("with-bold-words")
+            .id(SharedString::from(text.clone()))
             .role(Role::Label)
             .aria_label(text.clone())
             .child(

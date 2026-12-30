@@ -104,7 +104,7 @@ impl Home {
             )
             .child(
                 self.with_bold_words(detail, colors.text)
-                    .max_w(px(538.))
+                    .max_w(px(572.))
                     .text_size(px(16.))
                     .text_color(colors.muted),
             )

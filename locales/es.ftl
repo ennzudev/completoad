@@ -102,6 +102,11 @@ notice-incomplete = Steam no entregó todos sus logros.
 
 ## Settings.
 
+settings-appearance = Apariencia
+settings-theme = Tema
+theme-light = Claro
+theme-dark = Oscuro
+theme-system = Igual que el sistema
 settings-stores = Tiendas
 store-steam = Steam
 store-connected = Conectada.

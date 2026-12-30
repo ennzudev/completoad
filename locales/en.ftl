@@ -99,6 +99,11 @@ notice-incomplete = Steam did not send all of their achievements.
 
 ## Settings.
 
+settings-appearance = Appearance
+settings-theme = Theme
+theme-light = Light
+theme-dark = Dark
+theme-system = Same as the system
 settings-stores = Stores
 store-steam = Steam
 store-connected = Connected.

@@ -23,6 +23,7 @@ use gpui::{
     size,
 };
 
+use colors::Colors;
 use home::{Connection, Home};
 
 fn main() {
@@ -70,6 +71,10 @@ fn open_home(cx: &mut App) {
         let library = library.await;
         let window = cx
             .update(|cx| {
+                if let Ok(opened) = &library {
+                    // Before there is a window, so that it does not change in front of the person.
+                    Colors::use_theme(opened.theme, cx);
+                }
                 cx.open_window(options, move |window, cx| {
                     cx.new(|cx| Home::new(texts, library, folder, connection, window, cx))
                 })

@@ -10,7 +10,7 @@ use std::{
 
 use completoad_core::{
     covers::Covers,
-    library::{self, Library, Store, SyncState},
+    library::{self, Library, Store, SyncState, Theme},
     shelf::Shelf,
 };
 
@@ -39,6 +39,7 @@ pub enum Problem {
 pub struct Opened {
     pub library: Library,
     pub contents: Contents,
+    pub theme: Theme,
     pub covers: Arc<Covers>,
 }
 
@@ -92,10 +93,17 @@ fn open(folder: Option<&Path>) -> Result<Opened, Box<dyn Error>> {
     let library = Library::open(&folder.join(LIBRARY_FILE))?;
     let contents = Contents::read(&library)?;
     Ok(Opened {
+        theme: library.theme()?,
         library,
         contents,
         covers: Arc::new(Covers::open(folder.join(COVERS_FOLDER))),
     })
+}
+
+/// Saves the colors of the app through another connection, because the library can be with a sync,
+/// which would take a long time to give it back.
+pub fn save_theme(folder: &Path, theme: Theme) -> Result<(), library::Error> {
+    Library::open(&folder.join(LIBRARY_FILE))?.save_theme(theme)
 }
 
 #[cfg(test)]

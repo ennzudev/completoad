@@ -155,6 +155,11 @@ text_ids! {
     NoticeIncompleteTitle { count } => "notice-incomplete-title",
     NoticeIncomplete => "notice-incomplete",
 
+    SettingsAppearance => "settings-appearance",
+    SettingsTheme => "settings-theme",
+    ThemeLight => "theme-light",
+    ThemeDark => "theme-dark",
+    ThemeSystem => "theme-system",
     SettingsStores => "settings-stores",
     StoreSteam => "store-steam",
     StoreConnected => "store-connected",

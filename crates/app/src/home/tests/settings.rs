@@ -1,6 +1,10 @@
 //! Changing the key from Settings.
 
+use completoad_core::library::Theme;
+use gpui::{Rgba, WindowAppearance};
+
 use super::*;
+use crate::colors::Colors;
 
 const FORM: &str = "New Steam key";
 
@@ -161,4 +165,90 @@ fn while_it_checks_the_new_key_it_cannot_be_changed(cx: &mut TestAppContext) {
     app.sees(&BOTH_GAMES);
     app.click("menu-settings");
     app.sees(&[FORM, "Checking your key…"]);
+}
+
+impl App {
+    fn background(&mut self) -> Rgba {
+        self.cx.run_until_parked_with_frame();
+        self.cx.update(|_, cx| Colors::of(cx).background)
+    }
+
+    fn system_changes_to(&mut self, appearance: WindowAppearance) {
+        self.home
+            .update(&mut self.cx, |home, cx| home.follow(appearance, cx));
+    }
+
+    /// What the library says when the app opens again.
+    pub fn saved_theme(&self) -> Theme {
+        data::open_library(Some(self.folder.path()))
+            .ok()
+            .unwrap()
+            .theme
+    }
+}
+
+#[gpui::test]
+fn the_theme_changes_at_once_and_stays(cx: &mut TestAppContext) {
+    let light = Colors::for_appearance(WindowAppearance::Light).background;
+    let dark = Colors::for_appearance(WindowAppearance::Dark).background;
+    let mut app = App::connected(cx);
+    app.click("menu-settings");
+    app.sees(&["Appearance", "Theme", "Light", "Dark", "Same as the system"]);
+    assert_eq!(app.background(), light);
+
+    app.click("theme-dark");
+    assert_eq!(app.background(), dark);
+    assert_eq!(app.saved_theme(), Theme::Dark);
+    let opened = data::open_library(Some(app.folder.path()));
+    let (_home, mut again) = open(cx, opened, None, app.steam.clone());
+    again.run_until_parked_with_frame();
+    assert_eq!(again.update(|_, cx| Colors::of(cx).background), dark);
+
+    // Only someone who chose to have the ones of the system follows it.
+    app.click("theme-light");
+    app.system_changes_to(WindowAppearance::Dark);
+    assert_eq!(app.background(), light);
+    app.click("theme-system");
+    assert_eq!(app.saved_theme(), Theme::System);
+    app.system_changes_to(WindowAppearance::Dark);
+    assert_eq!(app.background(), dark);
+    app.system_changes_to(WindowAppearance::Light);
+    assert_eq!(app.background(), light);
+}
+
+#[gpui::test]
+fn the_theme_is_saved_while_a_sync_works(cx: &mut TestAppContext) {
+    let mut app = App::connected(cx);
+    let library = app
+        .home
+        .update(&mut app.cx, |home, _| home.library.take().unwrap());
+    app.start_syncing(1, 2);
+    app.click("menu-settings");
+    // The last one is the one that stays.
+    app.click("theme-light");
+    app.click("theme-dark");
+    app.sees(&["Bringing in your games"]);
+    assert_eq!(app.saved_theme(), Theme::Dark);
+    assert_eq!(library.theme().unwrap(), Theme::Dark);
+}
+
+#[gpui::test]
+fn a_theme_that_is_not_saved_says_so(cx: &mut TestAppContext) {
+    let not_saved =
+        "Completoad could not save to your library. Check that there is space on the disk.";
+    let mut app = App::connected(cx);
+    let folder = app.home.update(&mut app.cx, |home, _| {
+        home.folder
+            .replace(PathBuf::from("a folder that is not there"))
+    });
+    app.click("menu-settings");
+    app.click("theme-dark");
+    app.sees(&[not_saved]);
+    let dark = Colors::for_appearance(WindowAppearance::Dark).background;
+    assert_eq!(app.background(), dark);
+
+    app.home.update(&mut app.cx, |home, _| home.folder = folder);
+    app.click("theme-dark");
+    app.does_not_see(&[not_saved]);
+    assert_eq!(app.saved_theme(), Theme::Dark);
 }

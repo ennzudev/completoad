@@ -21,10 +21,12 @@ use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 use completoad_core::{
     covers::Download,
     i18n::{TextId, Texts},
-    library::{Library, SyncState},
+    library::{Library, SyncState, Theme},
     steam::Transport,
 };
-use gpui::{Context, Entity, FocusHandle, KeyBinding, Task, Window, actions, prelude::*};
+use gpui::{
+    Context, Entity, FocusHandle, KeyBinding, Task, Window, WindowAppearance, actions, prelude::*,
+};
 
 pub use menu::MENU_WIDTH;
 
@@ -94,6 +96,10 @@ pub struct Home {
     /// Whether the person does not want to see that some games are incomplete.
     incomplete_hidden: bool,
     key_form: Option<KeyForm>,
+    theme: Theme,
+    /// Whether the theme is only for now, because the library did not take it.
+    theme_not_saved: bool,
+    saving_theme: Task<()>,
     key_field: Entity<TextField>,
     profile_field: Entity<TextField>,
     /// The one of the form of Settings.
@@ -132,6 +138,7 @@ enum Action {
     ChangeKey,
     SaveKey,
     CloseKeyForm,
+    ChooseTheme(Theme),
     GetKey,
     OpenPrivacy,
     /// Asks Steam for everything again.
@@ -164,6 +171,9 @@ impl Action {
             Self::ChangeKey => ("change-key", TextId::ButtonChangeKey),
             Self::SaveKey => ("save-key", TextId::ButtonSave),
             Self::CloseKeyForm => ("close-key-form", TextId::ButtonCancel),
+            Self::ChooseTheme(Theme::Light) => ("theme-light", TextId::ThemeLight),
+            Self::ChooseTheme(Theme::Dark) => ("theme-dark", TextId::ThemeDark),
+            Self::ChooseTheme(Theme::System) => ("theme-system", TextId::ThemeSystem),
             Self::GetKey => ("get-key", TextId::ButtonGetKey),
             Self::OpenPrivacy => ("open-privacy", TextId::ButtonOpenPrivacy),
             Self::Sync => ("sync", TextId::ButtonSync),
@@ -187,10 +197,8 @@ impl Home {
         cx: &mut Context<Self>,
     ) -> Self {
         let texts = Rc::new(texts);
-        cx.set_global(Colors::for_appearance(window.appearance()));
-        cx.observe_window_appearance(window, |_, window, cx| {
-            cx.set_global(Colors::for_appearance(window.appearance()));
-            cx.refresh_windows();
+        cx.observe_window_appearance(window, |home, window, cx| {
+            home.follow(window.appearance(), cx);
         })
         .detach();
         let focus_handle = cx.focus_handle();
@@ -222,6 +230,9 @@ impl Home {
             stopped: None,
             incomplete_hidden: false,
             key_form: None,
+            theme: Theme::System,
+            theme_not_saved: false,
+            saving_theme: Task::ready(()),
             key_field,
             profile_field,
             new_key_field,
@@ -239,11 +250,16 @@ impl Home {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Ok(opened) = &library {
+            self.theme = opened.theme;
+        }
+        Colors::use_theme(self.theme, cx);
         match library {
             Ok(Opened {
                 library,
                 contents,
                 covers,
+                ..
             }) => {
                 self.library = Some(library);
                 self.shelf.update(cx, |shelf, _| shelf.covers.open(covers));
@@ -259,6 +275,11 @@ impl Home {
                 self.show(Screen::Closed(closed), window, cx);
             }
         }
+    }
+
+    /// The colors of the system changed.
+    fn follow(&self, system: WindowAppearance, cx: &mut Context<Self>) {
+        Colors::follow(self.theme, system, cx);
     }
 
     /// Shows what the library has.
@@ -354,6 +375,7 @@ impl Home {
             Action::ChangeKey => self.open_key_form(window, cx),
             Action::SaveKey => self.change_key(window, cx),
             Action::CloseKeyForm => self.close_key_form(window, cx),
+            Action::ChooseTheme(theme) => self.choose_theme(theme, cx),
             Action::OpenPrivacy => cx.open_url(settings::PRIVACY_PAGE),
             Action::Sync | Action::Continue => self.sync(action, window, cx),
             Action::Hide => {

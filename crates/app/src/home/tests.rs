@@ -124,7 +124,7 @@ struct App {
     home: Entity<Home>,
     cx: VisualTestContext,
     steam: Arc<FakeSteam>,
-    _folder: TempDir,
+    folder: TempDir,
 }
 
 impl App {
@@ -147,6 +147,7 @@ impl App {
         let mut library = Library::open(&folder.path().join("library.db")).unwrap();
         prepare(&mut library);
         let opened = Opened {
+            theme: library.theme().unwrap(),
             contents: Contents::read(&library).unwrap(),
             library,
             covers: Arc::new(Covers::open(folder.path().join("covers"))),
@@ -163,7 +164,7 @@ impl App {
             home,
             cx,
             steam,
-            _folder: folder,
+            folder,
         }
     }
 
@@ -353,7 +354,7 @@ fn closed(cx: &mut TestAppContext, problem: Problem, folder: Option<PathBuf>) ->
         home,
         cx,
         steam,
-        _folder: tempfile::tempdir().unwrap(),
+        folder: tempfile::tempdir().unwrap(),
     }
 }
 
