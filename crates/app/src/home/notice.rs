@@ -119,11 +119,11 @@ impl Notice {
             };
             return Self::new(Icon::Pause, title, TextId::NoticePause { time });
         }
-        let detail = TextId::NoticeImporting { done, total };
+        let notice = Self::new(Icon::Sync, title, TextId::NoticeImporting { done, total });
         Self {
-            detail: syncing.progress.map(|_| detail),
+            detail: notice.detail.filter(|_| syncing.progress.is_some()),
             done: Some(done as f32 / total.max(1) as f32),
-            ..Self::new(Icon::Sync, title, detail)
+            ..notice
         }
     }
 

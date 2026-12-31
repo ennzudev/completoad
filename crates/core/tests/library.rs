@@ -6,8 +6,8 @@ use std::{
 };
 
 use completoad_core::library::{
-    Achievement, DateSource, Error, Game, GameId, Library, ListedGame, Medal, Progress, Store,
-    SyncState, Theme, Timestamp,
+    Achievement, DateSource, Details, Error, Game, GameId, Library, ListedGame, Medal, Progress,
+    Reviews, Store, SyncState, Theme, Timestamp,
 };
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -44,6 +44,9 @@ fn achievement(store_id: &str, progress: Progress) -> Achievement {
         store_id: store_id.to_owned(),
         name: format!("Name of {store_id}"),
         description: Some(format!("How to get {store_id}")),
+        icon: None,
+        secret: None,
+        rarity: None,
         progress,
     }
 }
@@ -117,6 +120,7 @@ fn everything_is_the_same_after_closing_and_opening() {
                 medal: None,
                 achievements: 2,
                 unlocked: 1,
+                details: Details::default(),
             },
             Game {
                 id: second,
@@ -129,6 +133,7 @@ fn everything_is_the_same_after_closing_and_opening() {
                 medal: medal_from(DateSource::Store, LAST),
                 achievements: 2,
                 unlocked: 2,
+                details: Details::default(),
             },
         ]
     );
@@ -724,6 +729,7 @@ fn a_library_of_the_second_version_keeps_everything() {
                 medal,
                 achievements: counts.0,
                 unlocked: counts.1,
+                details: Details::default(),
             }
         );
     };
@@ -746,6 +752,7 @@ fn a_library_of_the_second_version_keeps_everything() {
             cover: None,
             playtime_minutes: Some(5),
             program: false,
+            details: Details::default(),
         })
     );
     assert_eq!(
@@ -758,10 +765,96 @@ fn a_library_of_the_second_version_keeps_everything() {
                 cover: None,
                 playtime_minutes: None,
                 program: true,
+                details: Details::default(),
             }
         )]
     );
     assert_eq!(library.theme().unwrap(), Theme::System);
+}
+
+#[test]
+fn a_library_of_the_third_version_keeps_everything() {
+    let folder = Folder::new();
+    let third = folder.sql();
+    for migration in [
+        include_str!("../migrations/0001_library.sql"),
+        include_str!("../migrations/0002_steam.sql"),
+        include_str!("../migrations/0003_shelf.sql"),
+    ] {
+        third.execute_batch(migration).unwrap();
+    }
+    third
+        .execute_batch(
+            "INSERT INTO games
+                 (id, store, store_id, name, playtime_minutes, in_library, cover)
+             VALUES
+                 (1, 'steam', '10', 'Pond', 90, 1, 'pond.jpg'),
+                 (2, 'steam', '20', 'Swamp', NULL, 0, NULL);
+             INSERT INTO achievements
+                 (id, game_id, store_id, name, unlocked, unlocked_at, description, removed)
+             VALUES
+                 (1, 1, 'a', 'Name of a', 1, 1700000000, 'How to get a', 0),
+                 (2, 2, 'a', 'Name of a', 0, NULL, 'How to get a', 0),
+                 (3, 2, 'b', 'Name of b', 0, NULL, NULL, 1);
+             INSERT INTO medals VALUES (1, 1700000000, 'store');
+             INSERT INTO accounts VALUES ('steam', 'me', 2);
+             INSERT INTO sync_queue
+                 (id, store, store_id, name, playtime_minutes, program, incomplete, cover)
+             VALUES (1, 'steam', '10', 'Pond', 95, 0, 0, 'pond.jpg');
+             INSERT INTO settings VALUES ('theme', 'dark');
+             PRAGMA user_version = 3;",
+        )
+        .unwrap();
+    drop(third);
+
+    let library = folder.open();
+    let games = library.games().unwrap();
+    assert_eq!(
+        games,
+        [
+            Game {
+                id: games[0].id,
+                store: Store::Steam,
+                store_id: "10".to_owned(),
+                name: "Pond".to_owned(),
+                cover: Some("pond.jpg".to_owned()),
+                playtime_minutes: Some(90),
+                in_library: true,
+                medal: medal_from(DateSource::Store, LAST),
+                achievements: 1,
+                unlocked: 1,
+                details: Details::default(),
+            },
+            Game {
+                id: games[1].id,
+                store: Store::Steam,
+                store_id: "20".to_owned(),
+                name: "Swamp".to_owned(),
+                cover: None,
+                playtime_minutes: None,
+                in_library: false,
+                medal: None,
+                achievements: 1,
+                unlocked: 0,
+                details: Details::default(),
+            },
+        ]
+    );
+    let first = library.achievements(games[0].id).unwrap();
+    assert_eq!(first, [unlocked("a", LAST)], "nothing new is known");
+    let second = library.achievements(games[1].id).unwrap();
+    assert_eq!(second, [pending("a")]);
+    assert_eq!(
+        library.sync_state(Store::Steam).unwrap(),
+        state(Some("me"), 2, 1, 0)
+    );
+    let left = ListedGame {
+        name: "Pond".to_owned(),
+        playtime_minutes: Some(95),
+        ..with_cover("10", "pond.jpg")
+    };
+    assert_eq!(library.next_to_sync(Store::Steam).unwrap(), Some(left));
+    assert_eq!(library.theme().unwrap(), Theme::Dark);
 }
 
 fn listed(store_id: &str) -> ListedGame {
@@ -771,6 +864,7 @@ fn listed(store_id: &str) -> ListedGame {
         cover: None,
         playtime_minutes: Some(90),
         program: false,
+        details: Details::default(),
     }
 }
 
@@ -1068,6 +1162,101 @@ fn a_cover_is_not_forgotten_and_a_new_one_does_not_wait_for_its_game() {
     start(&mut library, &[with_cover("10", "newer.jpg")]);
     let other = library.games().unwrap().pop().unwrap();
     assert_eq!((other.id, other.cover), (xbox, None), "another store");
+}
+
+/// What the page of a game says, with a number that tells one from another.
+fn details(number: u8) -> Details {
+    Details {
+        large_cover: Some(format!("large-{number}.jpg")),
+        developers: Some(format!("Studio {number}")),
+        released_at: Some(Timestamp(1_300_000_000 + i64::from(number))),
+        reviews: Some(Reviews {
+            positive: number,
+            count: 1_000 + u32::from(number),
+        }),
+    }
+}
+
+fn with_details(store_id: &str, details: Details) -> ListedGame {
+    ListedGame {
+        details,
+        ..listed(store_id)
+    }
+}
+
+#[test]
+fn the_page_of_a_game_is_not_forgotten_and_a_new_one_does_not_wait_for_its_game() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    let read = |library: &Library| {
+        let games = library.games().unwrap();
+        games
+            .into_iter()
+            .map(|game| game.details)
+            .collect::<Vec<_>>()
+    };
+
+    let first = [with_details("10", details(1)), listed("20")];
+    start(&mut library, &first);
+    assert_eq!(
+        library.next_to_sync(Store::Steam).unwrap(),
+        Some(with_details("10", details(1)))
+    );
+    for game in &first {
+        finish(&mut library, game, &[]);
+    }
+    assert_eq!(read(&library), [details(1), Details::default()]);
+
+    // The store stops saying it.
+    start(&mut library, &[listed("10"), listed("20")]);
+    assert_eq!(read(&library), [details(1), Details::default()]);
+    finish(&mut library, &listed("10"), &[]);
+    assert_eq!(read(&library), [details(1), Details::default()]);
+
+    // What it does say is saved, even if the rest does not arrive.
+    let only_studio = Details {
+        developers: Some("Another studio".to_owned()),
+        ..Details::default()
+    };
+    let listed = [
+        with_details("10", only_studio),
+        with_details("20", details(2)),
+    ];
+    start(&mut library, &listed);
+    let changed = Details {
+        developers: Some("Another studio".to_owned()),
+        ..details(1)
+    };
+    assert_eq!(
+        read(&library),
+        [changed, details(2)],
+        "before any of them is finished"
+    );
+}
+
+#[test]
+fn what_the_store_said_about_an_achievement_is_not_forgotten() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    let game = steam_game(&mut library);
+    let known = |icon: &str, secret, rarity| Achievement {
+        icon: Some(icon.to_owned()),
+        secret: Some(secret),
+        rarity: Some(rarity),
+        ..pending("a")
+    };
+    save(&mut library, game, &[known("a.jpg", true, 604)]);
+    save(&mut library, game, &[pending("a")]);
+    assert_eq!(
+        library.achievements(game).unwrap(),
+        [known("a.jpg", true, 604)]
+    );
+
+    save(&mut library, game, &[known("b.jpg", false, 0)]);
+    assert_eq!(
+        library.achievements(game).unwrap(),
+        [known("b.jpg", false, 0)]
+    );
 }
 
 #[test]

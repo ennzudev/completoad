@@ -1,7 +1,7 @@
 //! Which section each game goes in. The games are made up.
 
 use completoad_core::{
-    library::{Achievement, GameId, Library, ListedGame, Progress, Store, Timestamp},
+    library::{Achievement, Details, GameId, Library, ListedGame, Progress, Store, Timestamp},
     shelf::{Note, SectionKind, Shelf, ShelfGame},
     steam::Finished,
 };
@@ -39,6 +39,9 @@ impl Folder {
                 store_id: index.to_string(),
                 name: String::new(),
                 description: None,
+                icon: None,
+                secret: None,
+                rarity: None,
                 progress: match index < unlocked {
                     true => Progress::Unlocked { at: Some(at) },
                     false => Progress::Pending,
@@ -96,6 +99,7 @@ fn listed(name: &str, minutes: Option<u32>) -> ListedGame {
         cover: Some(format!("{name}.jpg")),
         playtime_minutes: minutes,
         program: false,
+        details: Details::default(),
     }
 }
 

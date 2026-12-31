@@ -19,6 +19,8 @@ pub struct Colors {
     /// The text on top of the brand color.
     pub on_brand: Rgba,
     pub progress: Rgba,
+    /// What says that a game is completed.
+    pub complete: Rgba,
     pub error: Rgba,
     pub error_background: Rgba,
     pub steam: Rgba,
@@ -66,6 +68,7 @@ impl Colors {
                 brand_hover: rgb(0xa2cf28),
                 on_brand: rgb(0x12301f),
                 progress: rgb(0x1f7a3d),
+                complete: rgb(0x7a3fc4),
                 error: rgb(0xb8234f),
                 error_background: rgb(0xfdeef2),
                 steam: rgb(0x0b74a8),
@@ -81,6 +84,7 @@ impl Colors {
                 brand_hover: rgb(0xc8ee62),
                 on_brand: rgb(0x12301f),
                 progress: rgb(0xb4e03a),
+                complete: rgb(0xcfb0ff),
                 error: rgb(0xff9db3),
                 error_background: rgb(0x3a1a26),
                 steam: rgb(0x6cc7f5),

@@ -57,6 +57,17 @@ pub enum Note {
     NotBroughtIn,
 }
 
+impl Note {
+    /// What to know about a game that is in the library.
+    pub(crate) fn about(game: &Game, is_incomplete: bool) -> Option<Self> {
+        if !game.in_library {
+            Some(Self::LeftLibrary)
+        } else {
+            is_incomplete.then_some(Self::NotUpdated)
+        }
+    }
+}
+
 impl Shelf {
     pub fn read(library: &Library) -> Result<Self, Error> {
         Ok(Self {
@@ -137,18 +148,13 @@ impl Shelf {
             let mut incomplete = self.incomplete.iter();
             incomplete.any(|(store, other)| is(game, *store, &other.store_id))
         };
-        let note = if !game.in_library {
-            Some(Note::LeftLibrary)
-        } else {
-            is_incomplete().then_some(Note::NotUpdated)
-        };
         ShelfGame {
             store: game.store,
             store_id: game.store_id.clone(),
             name: game.name.clone(),
             cover: game.cover.clone(),
             progress: (game.achievements > 0).then_some((game.unlocked, game.achievements)),
-            note,
+            note: Note::about(game, is_incomplete()),
         }
     }
 

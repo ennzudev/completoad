@@ -53,6 +53,77 @@ game-no-achievements-yet = Logros sin traer
 empty-connect-title = Trae tus juegos de Steam
 empty-connect = Completoad lee tu biblioteca, tus horas y tus logros con una clave tuya, que se queda en esta computadora.
 
+## Screen of one game.
+
+# Goes before detail-missing-order. $count is how many achievements are missing.
+detail-missing = { $count ->
+    [one] Falta
+   *[other] Faltan
+}
+detail-missing-order = { $count ->
+    [one] { $count }
+   *[other] { $count }, del más común al más raro
+}
+# Goes before how many there are.
+detail-obtained = Ya los tienes
+achievement-rarity = Lo tiene el { $percent }%
+# Button that shows the description of an achievement.
+achievement-secret = Secreto, revelar
+# The same button, as a screen reader says it. $name is the name of the achievement.
+achievement-secret-label = Secreto, revelar la descripción de { $name }
+# Takes the place of the description if there is none.
+achievement-secret-empty = Steam no da la descripción.
+detail-no-achievements = Este juego no tiene logros.
+# These four say when the last achievement was unlocked. { date } and { time } are the texts at the
+# end of this section. $count is how many achievements the game has added since then.
+detail-completed = Completado el { date }, { time }
+detail-completed-approx = Completado el { date }, fecha aproximada
+detail-completed-new = { $count ->
+    [one] Completado el { date }, { time } Después salió { $count } logro nuevo.
+   *[other] Completado el { date }, { time } Después salieron { $count } logros nuevos.
+}
+detail-completed-approx-new = { $count ->
+    [one] Completado el { date }, fecha aproximada. Después salió { $count } logro nuevo.
+   *[other] Completado el { date }, fecha aproximada. Después salieron { $count } logros nuevos.
+}
+detail-needs-sync = Sincroniza para ver las descripciones. Antes de eso no sabemos cuáles son secretas.
+# $stars goes from 0 to 5, and $count is how many reviews there are.
+detail-reviews = { $stars } ★ de { $count }
+detail-hours = { $hours ->
+    [one] { $hours } h jugada
+   *[other] { $hours } h jugadas
+}
+# Takes the place of detail-hours when it is less than one hour.
+detail-minutes = { $minutes ->
+    [one] { $minutes } min jugado
+   *[other] { $minutes } min jugados
+}
+detail-not-updated = No se actualizó en la última sincronización. Ves lo último que se guardó.
+detail-left-library = Ya no está en tu biblioteca de Steam. Tus logros se quedan aquí.
+# Goes below game-no-achievements-yet.
+detail-no-data-yet = Steam no los entregó completos. Se intenta otra vez en la próxima sincronización.
+# $day, $month (from 1 to 12) and $year are numbers. Write them in the order of the language.
+date = { $day } { $month ->
+    [1] ene
+    [2] feb
+    [3] mar
+    [4] abr
+    [5] may
+    [6] jun
+    [7] jul
+    [8] ago
+    [9] sep
+    [10] oct
+    [11] nov
+   *[12] dic
+} { $year }
+# $hour12 goes from 1 to 12, and $half says am or pm. A language that counts 24 hours uses $hour,
+# which goes from 0 to 23.
+time = { $hour12 }:{ $minute } { $half ->
+    [am] a.m.
+   *[pm] p.m.
+}
+
 ## Notices of the menu. They are short, and Settings says more.
 
 import-title = Trayendo tus juegos

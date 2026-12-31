@@ -3,30 +3,26 @@
 #[cfg(test)]
 mod tests;
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    ops::Range,
-    rc::Rc,
-    sync::Arc,
-};
+use std::{collections::HashMap, mem, rc::Rc};
 
 use completoad_core::{
-    covers::{Cover, Download},
+    covers::{Kind, Picture},
     i18n::{TextId, Texts},
     library::Store,
     shelf::{Note, Section, SectionKind, Shelf, ShelfGame},
     steam::Finished,
 };
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, ListAlignment, ListOffset, ListState,
-    ObjectFit, Pixels, Rgba, Role, SharedString, Window, canvas, div, img, list, prelude::*, px,
-    relative, rgb,
+    AnyElement, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, ListAlignment,
+    ListOffset, ListState, ObjectFit, Rgba, Role, SharedString, Window, canvas, div, img, list,
+    prelude::*, px, relative, rgb, size,
 };
 
 use crate::{
     brand,
     colors::Colors,
-    covers::{CoverImages, Shown, Wanted},
+    covers::{CoverImages, Place as Shows, Shown, Wanted},
+    rows::{self, Edges, Move},
     scrollbar::{Grab, scrollbar},
 };
 
@@ -34,10 +30,8 @@ use crate::{
 const SIDE: f32 = 36.;
 /// The space after a section.
 const AFTER_SECTION: f32 = 44.;
-/// How far the arrows go.
-const STEP: Pixels = px(60.);
-/// How much of the shelf has its covers before anyone sees it, above and below.
-const BAND: f32 = 400.;
+/// The space above a row of games, where the outline of a cover fits.
+const ABOVE_GAMES: f32 = 8.;
 
 /// The colors behind the name of a game without a cover.
 const NO_COVER: [u32; 6] = [0x2c6e63, 0x7a4a1d, 0x5a3f8f, 0x8f3350, 0x2d5c8f, 0x4d6b1f];
@@ -53,7 +47,28 @@ pub struct ShelfView {
     list: ListState,
     held: Option<Held>,
     grab: Grab,
-    pub covers: CoverImages,
+    images: Entity<CoverImages>,
+    /// What gives the focus to each game, whether it is drawn or not.
+    handles: HashMap<GameId, FocusHandle>,
+    /// The game that has the focus. The list always draws its row, so the keyboard reaches it.
+    focused: Option<GameId>,
+    edges: Edges,
+}
+
+/// The person wants to see a game.
+pub struct Open(pub ShelfGame);
+
+impl EventEmitter<Open> for ShelfView {}
+
+/// What tells a game from the others.
+type GameId = (Store, String);
+
+fn id_of(game: &ShelfGame) -> GameId {
+    (game.store, game.store_id.clone())
+}
+
+fn is(game: &ShelfGame, (store, store_id): &GameId) -> bool {
+    game.store == *store && game.store_id == *store_id
 }
 
 /// Something that the list draws as a whole.
@@ -84,17 +99,6 @@ struct Held {
     place: Place,
     /// Where the list was left. If it is somewhere else, the person moved it.
     top: ListOffset,
-}
-
-/// The ways to move the shelf with the keyboard.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Move {
-    Up,
-    Down,
-    PageUp,
-    PageDown,
-    Start,
-    End,
 }
 
 /// How the games of a section are arranged.
@@ -157,13 +161,20 @@ impl Row {
         }
     }
 
+    fn games(&self) -> &[ShelfGame] {
+        match self {
+            Self::Heading { .. } => &[],
+            Self::Games { games, .. } => games,
+        }
+    }
+
     fn height(&self, width: f32) -> f32 {
         match self {
-            Self::Heading { .. } => 36.,
+            Self::Heading { .. } => 36. - ABOVE_GAMES,
             Self::Games { kind, games, last } => {
                 let grid = Grid::new(*kind, width);
                 let more = if *last {
-                    AFTER_SECTION - grid.below
+                    AFTER_SECTION - grid.below + ABOVE_GAMES
                 } else {
                     0.
                 };
@@ -171,22 +182,6 @@ impl Row {
             }
         }
     }
-}
-
-/// Takes rows until they fill a space, and says how much of it they leave.
-fn fill<'a>(
-    rows: impl Iterator<Item = &'a Row>,
-    width: f32,
-    mut space: f32,
-) -> (Vec<&'a Row>, f32) {
-    let taken = rows.take_while(|row| {
-        let has_space = space > 0.;
-        if has_space {
-            space -= row.height(width);
-        }
-        has_space
-    });
-    (taken.collect(), space)
 }
 
 fn rows(sections: Vec<Section>, width: f32) -> Vec<Row> {
@@ -209,7 +204,8 @@ fn rows(sections: Vec<Section>, width: f32) -> Vec<Row> {
 }
 
 impl ShelfView {
-    pub fn new(texts: Rc<Texts>, server: Arc<dyn Download>) -> Self {
+    pub fn new(texts: Rc<Texts>, images: Entity<CoverImages>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&images, |_, _, cx| cx.notify()).detach();
         Self {
             texts,
             shelf: Shelf::default(),
@@ -219,7 +215,10 @@ impl ShelfView {
             list: ListState::new(0, ListAlignment::Top, px(0.)),
             held: None,
             grab: Grab::default(),
-            covers: CoverImages::new(server),
+            images,
+            handles: HashMap::new(),
+            focused: None,
+            edges: Edges::new(cx),
         }
     }
 
@@ -231,6 +230,7 @@ impl ShelfView {
     pub fn set(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
         self.shelf = shelf;
         self.arrange();
+        self.make_handles(cx);
         cx.notify();
     }
 
@@ -238,19 +238,92 @@ impl ShelfView {
     pub fn update(&mut self, finished: Finished, cx: &mut Context<Self>) {
         self.shelf.update(finished);
         self.arrange();
+        self.make_handles(cx);
         cx.notify();
     }
 
-    pub fn scroll(&mut self, to: Move, cx: &mut Context<Self>) {
-        let page = self.list.viewport_bounds().size.height * 0.9;
-        match to {
-            Move::Up => self.list.scroll_by(-STEP),
-            Move::Down => self.list.scroll_by(STEP),
-            Move::PageUp => self.list.scroll_by(-page),
-            Move::PageDown => self.list.scroll_by(page),
-            Move::Start => self.list.scroll_to(ListOffset::default()),
-            Move::End => self.list.scroll_to_end(),
+    fn all(&self) -> impl Iterator<Item = (usize, &ShelfGame)> {
+        let rows = self.rows.iter().enumerate();
+        rows.flat_map(|(row, games)| games.games().iter().map(move |game| (row, game)))
+    }
+
+    /// Gives a handle to each game. The ones that already had one keep it, and the focus with it.
+    /// One that is not here anymore loses both, and is like any other if it comes back.
+    fn make_handles(&mut self, cx: &mut Context<Self>) {
+        let mut before = mem::take(&mut self.handles);
+        let handles = self.all().map(|(_, game)| {
+            let id = id_of(game);
+            let handle = before.remove(&id);
+            let handle = handle.unwrap_or_else(|| cx.focus_handle().tab_stop(true));
+            (id, handle)
+        });
+        self.handles = handles.collect();
+        let has_handle = |id: &GameId| self.handles.contains_key(id);
+        self.focused = self.focused.take().filter(has_handle);
+    }
+
+    /// The game that has the focus, and its place among all of them.
+    fn focused(&self, window: &Window) -> Option<(usize, &ShelfGame)> {
+        let (id, _) = (self.handles.iter()).find(|(_, handle)| handle.is_focused(window))?;
+        let games = self.all().map(|(_, game)| game).enumerate();
+        games.into_iter().find(|(_, game)| is(game, id))
+    }
+
+    /// Gives the focus to a game without moving the shelf. It does nothing if the game is not here.
+    pub fn focus(
+        &mut self,
+        store: Store,
+        store_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(handle) = self.handles.get(&(store, store_id.to_owned())) {
+            window.focus(handle, cx);
         }
+    }
+
+    /// Moves the focus with Tab, from one game to the next one.
+    pub fn move_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let stops = self.all().map(|(_, game)| rows::Stop {
+            handle: self.handles[&id_of(game)].clone(),
+            takes_focus: true,
+        });
+        let stops: Vec<_> = stops.collect();
+        self.edges.move_focus(&stops, forward, window, cx);
+        self.keep_focused(window);
+        if let Some(row) = self.focused_row() {
+            self.list.scroll_to_reveal_item(row);
+        }
+        cx.notify();
+    }
+
+    fn focused_row(&self) -> Option<usize> {
+        let id = self.focused.as_ref()?;
+        let (row, _) = self.all().find(|(_, game)| is(game, id))?;
+        Some(row)
+    }
+
+    /// Tells the list which row has to be drawn even if nobody sees it.
+    fn keep_focused(&mut self, window: &Window) {
+        let focused = self.focused(window).map(|(_, game)| id_of(game));
+        if self.focused == focused {
+            return;
+        }
+        self.focused = focused;
+        if let Some(row) = self.focused_row() {
+            self.estimate([row]);
+        }
+    }
+
+    /// The handle that keeps a row drawn.
+    fn keeps(&self, row: &Row) -> Option<FocusHandle> {
+        let id = self.focused.as_ref()?;
+        let has_focus = row.games().iter().any(|game| is(game, id));
+        has_focus.then(|| self.handles.get(id).cloned()).flatten()
+    }
+
+    pub fn scroll(&mut self, to: Move, cx: &mut Context<Self>) {
+        rows::scroll(&self.list, to);
         cx.notify();
     }
 
@@ -289,7 +362,8 @@ impl ShelfView {
 
         let top = self.list.logical_scroll_top();
         let held = self.find_held(top, &rows);
-        self.list.splice(old, new);
+        let keep = rows[before..before + new].iter().map(|row| self.keeps(row));
+        self.list.splice_focusable(old, keep);
         self.rows = rows;
         // With another width, all of them have to wait until the list is drawn.
         if !self.is_new_width {
@@ -314,30 +388,19 @@ impl ShelfView {
     }
 
     /// Tells the list about how tall some rows are. The bar needs it before they are drawn.
-    fn estimate(&self, rows: Range<usize>) {
-        let mut heights: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
-        for row in rows {
-            let height = self.rows[row].height(self.width).round() as u32;
-            heights.entry(height).or_default().push(row);
-        }
-        for (height, rows) in heights {
-            // The list takes one height at a time, for the rows that it is given after it.
-            (self.list.clone()).with_uniform_item_height(px(height as f32));
-            for row in rows {
-                self.list.splice(row..row + 1, 1);
-            }
-        }
+    fn estimate(&self, rows: impl IntoIterator<Item = usize>) {
+        let rows = rows.into_iter().map(|index| {
+            let row = &self.rows[index];
+            (index, row.height(self.width), self.keeps(row))
+        });
+        rows::estimate(&self.list, rows);
     }
 
     /// With another width, the list forgets how tall the rows are, and gives the same height to
     /// all the ones that it does not draw.
     fn estimate_again(&mut self) {
         self.is_new_width = false;
-        let first = self.list.logical_scroll_top().item_ix;
-        let drawn = |row: &usize| self.list.bounds_for_item(*row).is_some();
-        let last = first + (first..self.rows.len()).take_while(drawn).count();
-        self.estimate(0..first);
-        self.estimate(last..self.rows.len());
+        self.estimate(rows::not_drawn(&self.list, self.rows.len()));
     }
 
     /// What the person is looking at, and the row where it goes. It is `None` at the start, which
@@ -368,32 +431,24 @@ impl ShelfView {
 
     /// The covers that are seen or are about to be, from the ones that matter the most.
     fn covers_near(&self, window: &Window) -> Vec<Wanted> {
-        let top = self.list.logical_scroll_top();
-        let (above, below) = self.rows.split_at(top.item_ix.min(self.rows.len()));
-        let hidden = f32::from(top.offset_in_item);
-        let window_height = f32::from(window.viewport_size().height);
-
-        let space = hidden + window_height + BAND;
-        let (mut near, empty) = fill(below.iter(), self.width, space);
-        // At the end, the list goes up until it fills the window.
-        let above_space = (BAND - hidden).max(0.) + (empty - BAND).max(0.);
-        near.extend(fill(above.iter().rev(), self.width, above_space).0);
-
+        let height = |row: &Row| row.height(self.width);
+        let near = rows::near(&self.list, &self.rows, height, window);
         let scale = window.scale_factor();
         let games = near.iter().flat_map(|row| match row {
             Row::Heading { .. } => Default::default(),
             Row::Games { kind, games, .. } => {
-                let width = (Grid::new(*kind, self.width).widest() * scale).round() as u32;
+                let width = Grid::new(*kind, self.width).widest() * scale;
                 let covers = games.iter().filter_map(cover_of);
+                let size = size(width, width * 1.5).map(|side| side.round() as u32);
                 covers
-                    .map(|cover| Wanted { cover, width })
+                    .map(|picture| Wanted { picture, size })
                     .collect::<Vec<_>>()
             }
         });
         games.collect()
     }
 
-    fn row(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&mut self, index: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = Colors::of(cx);
         let Some(row) = self.rows.get(index) else {
             return div().into_any_element();
@@ -403,12 +458,20 @@ impl ShelfView {
             Row::Heading { kind, games } => self.heading(*kind, *games, &colors).into_any_element(),
             Row::Games { kind, games, last } => {
                 let grid = Grid::new(*kind, self.width);
-                let below = if *last { AFTER_SECTION } else { grid.below };
-                let games = games.iter().map(|game| self.game(game, grid, &colors));
+                let below = if *last {
+                    AFTER_SECTION
+                } else {
+                    grid.below - ABOVE_GAMES
+                };
+                let images = self.images.read(cx);
+                let games = games
+                    .iter()
+                    .map(|game| self.game(game, grid, images, window, cx));
                 div()
                     .flex()
                     .items_start()
                     .gap(px(grid.gap))
+                    .pt(px(ABOVE_GAMES))
                     .pb(px(below))
                     .children(games)
                     .into_any_element()
@@ -436,34 +499,78 @@ impl ShelfView {
             .aria_label(format!("{title} {games}"))
             .flex()
             .gap(px(6.))
-            .pb(px(14.))
+            .pb(px(14. - ABOVE_GAMES))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(div().text_color(colors.muted).child(games))
     }
 
-    fn cover(&self, game: &ShelfGame, width: f32, colors: &Colors) -> Div {
-        let left = game.note == Some(Note::LeftLibrary);
-        let shown = cover_of(game).map_or(Shown::Nothing, |cover| self.covers.get(&cover));
-        div()
-            .w(px(width))
-            .h(px(width * 1.5))
-            .rounded(px(6.))
-            .when(left, |cover| cover.opacity(0.42))
-            .map(|cover| match shown {
-                Shown::Image(image) => cover.child(
+    /// The cover of a game, with an outline while it has the cursor or the keyboard.
+    fn cover(
+        &self,
+        game: &ShelfGame,
+        width: f32,
+        images: &CoverImages,
+        window: &Window,
+        colors: &Colors,
+    ) -> Div {
+        let group = element_id(game);
+        let handle = self.handles.get(&id_of(game));
+        let has_keyboard = window.last_input_was_keyboard()
+            && handle.is_some_and(|handle| handle.is_focused(window));
+        let shown = cover_of(game).map_or(Shown::Nothing, |cover| images.get(&cover));
+        let face = |gray: bool| {
+            let face = div().absolute().inset_0().rounded(px(6.));
+            match shown.clone() {
+                Shown::Image(image) => face.child(
                     img(image)
                         .size_full()
                         .rounded(px(6.))
                         .object_fit(ObjectFit::Cover)
-                        .grayscale(left),
+                        .grayscale(gray),
                 ),
-                Shown::NotYet => cover.bg(colors.panel),
-                Shown::Nothing => cover.child(no_cover(game, width, left)),
+                Shown::NotYet => face.bg(colors.panel),
+                Shown::Nothing => face.child(no_cover(&game.name, &game.store_id, width, gray)),
+            }
+        };
+        let left = game.note == Some(Note::LeftLibrary);
+        let outline = div()
+            .absolute()
+            .inset(px(-6.))
+            .rounded(px(12.))
+            .border_3()
+            .border_color(if has_keyboard {
+                colors.text
+            } else {
+                gpui::rgba(0)
             })
+            .group_hover(group.clone(), |outline| outline.border_color(colors.brand));
+        div()
+            .debug_selector(|| format!("cover-{group}"))
+            .relative()
+            .w(px(width))
+            .h(px(width * 1.5))
+            // The cursor gives its colors back to a game that left.
+            .when(left, |cover| {
+                let dim = face(true).opacity(0.42);
+                let bright = face(false).invisible();
+                cover
+                    .child(dim.group_hover(group.clone(), |dim| dim.invisible()))
+                    .child(bright.group_hover(group, |bright| bright.visible()))
+            })
+            .when(!left, |cover| cover.child(face(false)))
+            .child(outline)
     }
 
     /// A game, which is a single thing for a screen reader.
-    fn game(&self, game: &ShelfGame, grid: Grid, colors: &Colors) -> impl IntoElement {
+    fn game(
+        &self,
+        game: &ShelfGame,
+        grid: Grid,
+        images: &CoverImages,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let colors = Colors::of(cx);
         let progress = game.progress.map(|(unlocked, total)| {
             let text = self.texts.get(TextId::GameProgress { unlocked, total });
             (text, unlocked as f32 / total as f32)
@@ -508,21 +615,29 @@ impl ShelfView {
                 .child(progress_bar(done, colors.line, colors.progress).mt(px(8.)))
                 .child(line(text))
         });
+        let opened = game.clone();
         div()
             .id(element_id(game))
-            .role(Role::ListItem)
+            .group(element_id(game))
+            .role(Role::Button)
             .aria_label(said)
+            .when_some(self.handles.get(&id_of(game)), |game, handle| {
+                game.track_focus(handle)
+            })
+            .cursor_pointer()
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Open(opened.clone()))))
             .flex_none()
             .w(px(grid.cover))
-            .child(self.cover(game, grid.cover, colors))
+            .child(self.cover(game, grid.cover, images, window, &colors))
             .child(name)
             .children(progress)
             .children(note.map(line))
     }
 }
 
-fn cover_of(game: &ShelfGame) -> Option<Cover> {
-    Some(Cover {
+fn cover_of(game: &ShelfGame) -> Option<Picture> {
+    Some(Picture {
+        kind: Kind::Cover,
         store: game.store,
         store_id: game.store_id.clone(),
         path: game.cover.clone()?,
@@ -531,25 +646,32 @@ fn cover_of(game: &ShelfGame) -> Option<Cover> {
 
 /// A thin bar with a part that is already done, from 0 to 1.
 pub fn progress_bar(done: f32, empty: Rgba, full: Rgba) -> Div {
+    // What is inside a rounded box is not cut to its shape.
+    let done_part = div()
+        .h_full()
+        .w(relative(done))
+        .rounded_l(px(2.))
+        .when(done >= 1., |part| part.rounded_r(px(2.)))
+        .bg(full);
     div()
         .h(px(4.))
         .rounded(px(2.))
         .overflow_hidden()
         .bg(empty)
-        .child(div().h_full().w(relative(done)).bg(full))
+        .child(done_part)
 }
 
-fn element_id(game: &ShelfGame) -> ElementId {
+fn element_id(game: &ShelfGame) -> SharedString {
     let store = match game.store {
         Store::Steam => "steam",
         Store::Xbox => "xbox",
     };
-    ElementId::Name(SharedString::from(format!("{store}-{}", game.store_id)))
+    SharedString::from(format!("{store}-{}", game.store_id))
 }
 
 /// The name of a game over a color, which is always the same one for the same game.
-fn no_cover(game: &ShelfGame, width: f32, gray: bool) -> Div {
-    let color = rgb(color_of(&game.store_id));
+pub fn no_cover(name: &str, store_id: &str, width: f32, gray: bool) -> Div {
+    let color = rgb(color_of(store_id));
     let color = if gray {
         gpui::Hsla::from(color).grayscale()
     } else {
@@ -567,7 +689,7 @@ fn no_cover(game: &ShelfGame, width: f32, gray: bool) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(px(width * 0.15))
         .line_height(relative(1.1))
-        .child(div().min_w_0().child(game.name.clone()))
+        .child(div().min_w_0().child(name.to_owned()))
 }
 
 fn color_of(store_id: &str) -> u32 {
@@ -579,19 +701,23 @@ impl Render for ShelfView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = window.viewport_size().width - crate::home::MENU_WIDTH;
         self.fit((f32::from(width) - 2. * SIDE).max(1.));
+        self.keep_focused(window);
         let near = self.covers_near(window);
-        self.covers.show(near, window, cx);
+        self.images
+            .update(cx, |images, cx| images.show(Shows::Shelf, near, window, cx));
         let colors = Colors::of(cx);
         div()
             .size_full()
             .relative()
+            .child(div().track_focus(&self.edges.before))
             .child(
                 list(
                     self.list.clone(),
-                    cx.processor(|shelf, index, _, cx| shelf.row(index, cx)),
+                    cx.processor(|shelf, index, window, cx| shelf.row(index, window, cx)),
                 )
                 .size_full(),
             )
+            .child(div().track_focus(&self.edges.after))
             .when(self.is_new_width, |shelf| {
                 // After the list and before the bar.
                 let estimate = cx.processor(|shelf, _, _, _| shelf.estimate_again());

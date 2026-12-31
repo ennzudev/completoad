@@ -6,6 +6,7 @@
 
 mod closed;
 mod connect;
+mod game;
 mod key;
 mod menu;
 mod notice;
@@ -29,7 +30,7 @@ use gpui::{
 };
 
 pub use menu::MENU_WIDTH;
-pub use view::ring;
+pub use view::{Style, accessible, around, button, cup, ring, section_title};
 
 use closed::Closed;
 use connect::{Back, Connect};
@@ -39,32 +40,43 @@ use sync::Syncing;
 
 use crate::{
     colors::Colors,
+    covers::CoverImages,
     data::{Contents, Opened, Problem},
-    shelf::{Move, ShelfView},
+    detail::{DetailView, Revealed},
+    rows::{self, Move},
+    shelf::{self, ShelfView},
     text_field::{self, TextField},
 };
 
 /// Where Steam gives a person their key.
 const KEY_PAGE: &str = "https://steamcommunity.com/dev/apikey";
 
-actions!(home, [FocusNext, FocusPrevious]);
+actions!(home, [FocusNext, FocusPrevious, CloseGame]);
 
-/// Moves the shelf with the keyboard.
+/// Moves the list of the screen with the keyboard.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = home, no_json)]
-pub struct MoveShelf(pub Move);
+pub struct Scroll(pub Move);
+
+/// Goes to the achievement at one side: the next one, or the one before.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = home, no_json)]
+pub struct ChooseBeside(pub bool);
 
 pub fn key_bindings() -> impl IntoIterator<Item = KeyBinding> {
-    let shelf = |key, to| KeyBinding::new(key, MoveShelf(to), Some("Shelf"));
+    let scroll = |key, to| KeyBinding::new(key, Scroll(to), Some("Shelf || Game"));
     [
         KeyBinding::new("tab", FocusNext, None),
         KeyBinding::new("shift-tab", FocusPrevious, None),
-        shelf("up", Move::Up),
-        shelf("down", Move::Down),
-        shelf("pageup", Move::PageUp),
-        shelf("pagedown", Move::PageDown),
-        shelf("home", Move::Start),
-        shelf("end", Move::End),
+        scroll("up", Move::Up),
+        scroll("down", Move::Down),
+        scroll("pageup", Move::PageUp),
+        scroll("pagedown", Move::PageDown),
+        scroll("home", Move::Start),
+        scroll("end", Move::End),
+        KeyBinding::new("left", ChooseBeside(false), Some("Game")),
+        KeyBinding::new("right", ChooseBeside(true), Some("Game")),
+        KeyBinding::new("escape", CloseGame, Some("Game")),
     ]
 }
 
@@ -72,7 +84,7 @@ pub fn key_bindings() -> impl IntoIterator<Item = KeyBinding> {
 #[derive(Clone)]
 pub struct Connection {
     pub transport: Arc<dyn Transport>,
-    /// Where the covers are. It does not need the key.
+    /// Where the images are. It does not need the key.
     pub covers: Arc<dyn Download>,
     /// Blocks the thread that calls it.
     pub sleep: fn(Duration),
@@ -89,7 +101,10 @@ pub struct Home {
     library: Option<Library>,
     /// What the library says about the last sync.
     last_sync: SyncState,
+    images: Entity<CoverImages>,
     shelf: Entity<ShelfView>,
+    /// The secrets that the person asked to see, for when they open the same game again.
+    revealed: Revealed,
     key: SavedKey,
     screen: Screen,
     syncing: Option<Syncing>,
@@ -115,6 +130,7 @@ enum Screen {
     Shelf,
     Settings,
     Connect(Connect),
+    Game(Entity<DetailView>),
 }
 
 /// What each button does.
@@ -204,6 +220,11 @@ impl Home {
         .detach();
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        // It is called while the window is drawn, which cannot ask to be drawn again until it ends.
+        cx.on_focus_lost(window, |_, window, cx| {
+            cx.defer_in(window, Self::recover_focus);
+        })
+        .detach();
 
         let key_field = cx.new(|cx| TextField::secret(texts.get(TextId::ConnectKey), cx));
         let profile_field = cx.new(|cx| TextField::new(texts.get(TextId::ConnectProfile), cx));
@@ -218,8 +239,16 @@ impl Home {
             .detach();
         }
 
+        let images = cx.new(|_| CoverImages::new(connection.covers.clone()));
+        let shelf = cx.new(|cx| ShelfView::new(texts.clone(), images.clone(), cx));
+        cx.subscribe_in(&shelf, window, |home, _, shelf::Open(game), window, cx| {
+            home.open_game(game.clone(), window, cx);
+        })
+        .detach();
         let mut home = Self {
-            shelf: cx.new(|_| ShelfView::new(texts.clone(), connection.covers.clone())),
+            shelf,
+            revealed: Revealed::default(),
+            images,
             texts,
             folder,
             connection,
@@ -263,7 +292,7 @@ impl Home {
                 ..
             }) => {
                 self.library = Some(library);
-                self.shelf.update(cx, |shelf, _| shelf.covers.open(covers));
+                self.images.update(cx, |images, _| images.open(covers));
                 self.has(contents, cx);
                 self.show(Screen::Shelf, window, cx);
                 self.read_key(false, window, cx);
@@ -292,18 +321,28 @@ impl Home {
 
     /// Changes the screen, and moves the focus to where the person has something to do.
     fn show(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
-        self.screen = screen;
+        self.go_to(screen, window, cx);
         window.focus(&self.focus_handle, cx);
         if let Screen::Connect(connect) = &self.screen {
             self.prepare_fields(connect, window, cx);
         }
-        cx.notify();
     }
 
     /// Changes the screen from the menu, whose buttons keep the focus.
-    fn go_to(&mut self, screen: Screen, cx: &mut Context<Self>) {
+    fn go_to(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.screen, Screen::Game(_)) {
+            self.forget_images_of_game(window, cx);
+        }
         self.screen = screen;
         cx.notify();
+    }
+
+    /// What had the focus is not there anymore, and the keyboard does nothing until something has it.
+    fn recover_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.screen {
+            Screen::Game(detail) => detail.update(cx, |detail, cx| detail.focus(window, cx)),
+            _ => window.focus(&self.focus_handle, cx),
+        }
     }
 
     /// A field that changes is no longer the one that had a problem.
@@ -344,19 +383,32 @@ impl Home {
         }
     }
 
+    /// Moves the focus with Tab. A screen with a list knows what goes next even if it is not drawn.
+    fn move_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.screen {
+            Screen::Shelf => self
+                .shelf
+                .update(cx, |shelf, cx| shelf.move_focus(forward, window, cx)),
+            Screen::Game(detail) => {
+                detail.update(cx, |detail, cx| detail.move_focus(forward, window, cx));
+            }
+            _ => rows::focus_next(forward, window, cx),
+        }
+    }
+
     /// The person pressed Enter in a field.
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.screen {
             Screen::Connect(_) => self.connect(window, cx),
             Screen::Settings => self.change_key(window, cx),
-            Screen::Shelf | Screen::Closed(_) => {}
+            Screen::Shelf | Screen::Closed(_) | Screen::Game(_) => {}
         }
     }
 
     fn run(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
-            Action::ShowShelf => self.go_to(Screen::Shelf, cx),
-            Action::ShowSettings => self.go_to(Screen::Settings, cx),
+            Action::ShowShelf => self.go_to(Screen::Shelf, window, cx),
+            Action::ShowSettings => self.go_to(Screen::Settings, window, cx),
             Action::ConnectSteam | Action::OpenConnect | Action::ClearKey => {
                 self.open_connect(None, window, cx);
             }
@@ -381,7 +433,7 @@ impl Home {
             Action::Sync | Action::Continue => self.sync(action, window, cx),
             Action::Hide => {
                 self.incomplete_hidden = true;
-                window.focus(&self.focus_handle, cx);
+                self.recover_focus(window, cx);
                 cx.notify();
             }
             Action::OpenAgain => self.open_again(window, cx),

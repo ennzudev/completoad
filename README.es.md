@@ -26,12 +26,12 @@ Una app de escritorio gratuita y de código abierto para quienes terminan sus ju
 
 - **Trae tus juegos de Steam**, con tus horas y tus logros.
 - **Pone primero lo que casi terminas.** El Estante empieza con los juegos a los que les faltan menos logros, y sigue con los que están al 100%, los que no has empezado y los que no tienen logros.
+- **Muestra qué te falta.** Cada juego se abre con los logros que no tienes, del más común al más raro, y con los que ya tienes. Un secreto sigue siendo secreto hasta que lo pides.
 - **Recuerda cuándo.** Guarda la fecha y la hora que Steam da de cada logro.
 - **Habla español e inglés**, en claro y en oscuro.
 
 ## Qué sigue
 
-- Una pantalla para cada juego, con todos sus logros.
 - Juegos de Xbox. Cada tienda es opcional.
 - Juegos de cualquier otro lado, agregados a mano.
 

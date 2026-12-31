@@ -1,6 +1,7 @@
 //! What each situation shows. Steam is a fake one, and the password store is the one that GPUI has
 //! for tests, in memory. Every key, account and game is made up.
 
+mod game;
 mod notices;
 mod settings;
 mod syncing;
@@ -8,8 +9,8 @@ mod syncing;
 use std::{collections::HashMap, sync::Mutex};
 
 use completoad_core::{
-    covers::Covers,
-    library::{ListedGame, Store},
+    covers::{Covers, Picture},
+    library::{Details, ListedGame, Store},
     steam::{Failure, Key, Request, Response},
 };
 use futures::FutureExt;
@@ -51,8 +52,12 @@ impl Transport for FakeSteam {
 }
 
 impl Download for FakeSteam {
-    fn download(&self, path: &str) -> Option<Vec<u8>> {
-        panic!("nobody expected {path}");
+    fn download(&self, picture: &Picture) -> Option<Vec<u8>> {
+        assert!(
+            picture.path.ends_with(".png"),
+            "nobody expected {picture:?}"
+        );
+        Some(crate::covers::tests::png(20, 30))
     }
 }
 
@@ -150,7 +155,7 @@ impl App {
             theme: library.theme().unwrap(),
             contents: Contents::read(&library).unwrap(),
             library,
-            covers: Arc::new(Covers::open(folder.path().join("covers"))),
+            covers: Arc::new(Covers::open(folder.path())),
         };
 
         if let Some(key) = key {
@@ -189,9 +194,17 @@ impl App {
         app
     }
 
-    /// What each button says, in the order of the keyboard. The ones of the window are not here.
+    /// What each button says, in the order of the keyboard. The games of the shelf and the buttons
+    /// of the window are not here.
     fn buttons(&mut self) -> Vec<String> {
         self.cx.run_until_parked_with_frame();
+        let shelf = |home: &Home, cx: &gpui::App| home.shelf.read(cx).games();
+        let games = self.home.read_with(&self.cx, shelf);
+        let is_game = |label: &str| {
+            let rest = |game: &String| label.strip_prefix(game.as_str());
+            let mut rest = games.iter().filter_map(rest);
+            rest.any(|rest| rest.is_empty() || rest.starts_with(", "))
+        };
         self.cx.update(|window, _| {
             let tree = window.last_a11y_tree_update().expect("there was a frame");
             let buttons = tree.nodes.iter().map(|(_, node)| node);
@@ -199,7 +212,7 @@ impl App {
             let labels = buttons.filter_map(|node| node.label().map(str::to_owned));
             let of_window = ["Minimize", "Maximize", "Restore", "Close"];
             labels
-                .filter(|label| !of_window.contains(&label.as_str()))
+                .filter(|label| !of_window.contains(&label.as_str()) && !is_game(label))
                 .collect()
         })
     }
@@ -331,6 +344,7 @@ fn listed(count: u32) -> Vec<ListedGame> {
             cover: None,
             playtime_minutes: None,
             program: false,
+            details: Details::default(),
         })
         .collect()
 }

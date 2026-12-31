@@ -53,6 +53,68 @@ game-no-achievements-yet = Achievements not brought in yet
 empty-connect-title = Bring in your Steam games
 empty-connect = Completoad reads your library, your hours and your achievements with a key of your own, which stays on this computer.
 
+## Screen of one game.
+
+# Goes before detail-missing-order. $count is how many achievements are missing.
+detail-missing = Missing
+detail-missing-order = { $count ->
+    [one] { $count }
+   *[other] { $count }, from most to least common
+}
+# Goes before how many there are.
+detail-obtained = Unlocked
+achievement-rarity = { $percent }% of players have it
+# Button that shows the description of an achievement.
+achievement-secret = Secret, reveal
+# The same button, as a screen reader says it. $name is the name of the achievement.
+achievement-secret-label = Secret, reveal the description of { $name }
+# Takes the place of the description if there is none.
+achievement-secret-empty = Steam does not give the description.
+detail-no-achievements = This game has no achievements.
+# These four say when the last achievement was unlocked. { date } and { time } are the texts at the
+# end of this section. $count is how many achievements the game has added since then.
+detail-completed = Completed on { date }, { time }
+detail-completed-approx = Completed on { date }, approximate date
+detail-completed-new = { $count ->
+    [one] Completed on { date }, { time }. { $count } new achievement came out later.
+   *[other] Completed on { date }, { time }. { $count } new achievements came out later.
+}
+detail-completed-approx-new = { $count ->
+    [one] Completed on { date }, approximate date. { $count } new achievement came out later.
+   *[other] Completed on { date }, approximate date. { $count } new achievements came out later.
+}
+detail-needs-sync = Sync to see the descriptions. Until then, we do not know which ones are secret.
+# $stars goes from 0 to 5, and $count is how many reviews there are.
+detail-reviews = { $stars } ★ from { $count }
+detail-hours = { $hours } h played
+# Takes the place of detail-hours when it is less than one hour.
+detail-minutes = { $minutes } min played
+detail-not-updated = It was not updated in the last sync. You see what was saved last.
+detail-left-library = It is no longer in your Steam library. Your achievements stay here.
+# Goes below game-no-achievements-yet.
+detail-no-data-yet = Steam did not deliver them complete. The next sync tries again.
+# $day, $month (from 1 to 12) and $year are numbers. Write them in the order of the language.
+date = { $month ->
+    [1] Jan
+    [2] Feb
+    [3] Mar
+    [4] Apr
+    [5] May
+    [6] Jun
+    [7] Jul
+    [8] Aug
+    [9] Sep
+    [10] Oct
+    [11] Nov
+   *[12] Dec
+} { $day }, { $year }
+# $hour12 goes from 1 to 12, and $half says am or pm. A language that counts 24 hours uses $hour,
+# which goes from 0 to 23.
+time = { $hour12 }:{ $minute } { $half ->
+    [am] AM
+   *[pm] PM
+}
+
 ## Notices of the menu. They are short, and Settings says more.
 
 import-title = Bringing in your games

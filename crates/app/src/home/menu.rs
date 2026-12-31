@@ -70,7 +70,7 @@ impl Home {
             current(matches!(self.screen, Screen::Settings)),
             cx,
         );
-        let notice = self.notice().map(|notice| self.menu_notice(&notice, cx));
+        let notice = self.notice().map(|notice| self.menu_notice(notice, cx));
         div()
             .flex_none()
             .w(MENU_WIDTH)
@@ -187,7 +187,7 @@ impl Home {
             })
     }
 
-    fn menu_notice(&self, notice: &Notice, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn menu_notice(&self, notice: Notice, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = Colors::of(cx);
         let icon_color = if notice.is_error {
             dark().error

@@ -1,9 +1,14 @@
 //! How the games are arranged, and what stays in its place when they change.
 
-use completoad_core::library::{Achievement, Library, ListedGame, Progress, Timestamp};
+use std::{cell::RefCell, sync::Arc};
+
+use completoad_core::{
+    covers::{Download, Picture},
+    library::{Achievement, Details, Library, ListedGame, Progress, Timestamp},
+};
 use gpui::{
-    Entity, Modifiers, MouseButton, Point, ScrollDelta, ScrollEvent, TestAppContext,
-    VisualTestContext, point, size,
+    Bounds, Entity, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent,
+    TestAppContext, VisualTestContext, point, size,
 };
 use tempfile::TempDir;
 
@@ -36,14 +41,16 @@ fn names(row: &Row) -> Vec<String> {
 struct NoServer;
 
 impl Download for NoServer {
-    fn download(&self, path: &str) -> Option<Vec<u8>> {
-        panic!("nobody expected {path}");
+    fn download(&self, picture: &Picture) -> Option<Vec<u8>> {
+        panic!("nobody expected {picture:?}");
     }
 }
 
 /// A window that only has the shelf.
 struct App {
     shelf: Entity<ShelfView>,
+    /// The names of the games that the person opened.
+    opened: Rc<RefCell<Vec<String>>>,
     library: Library,
     cx: VisualTestContext,
     _folder: TempDir,
@@ -55,14 +62,24 @@ impl App {
         let mut library = Library::open(&folder.path().join("library.db")).unwrap();
         prepare(&mut library);
         let games = Shelf::read(&library).unwrap();
-        let (shelf, cx) = cx.add_window_view(|_, cx| {
+        let (shelf, mut cx) = cx.add_window_view(|_, cx| {
             cx.set_global(Colors::for_appearance(gpui::WindowAppearance::Light));
-            let mut shelf = ShelfView::new(Rc::new(Texts::for_tag("en")), Arc::new(NoServer));
+            let images = cx.new(|_| CoverImages::new(Arc::new(NoServer)));
+            let mut shelf = ShelfView::new(Rc::new(Texts::for_tag("en")), images, cx);
             shelf.set(games, cx);
             shelf
         });
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        cx.update(|_, cx| {
+            let opened = opened.clone();
+            cx.subscribe(&shelf, move |_, Open(game), _| {
+                opened.borrow_mut().push(game.name.clone());
+            })
+            .detach();
+        });
         let mut app = Self {
             shelf,
+            opened,
             library,
             cx,
             _folder: folder,
@@ -123,6 +140,9 @@ fn save(library: &mut Library, name: &str, unlocked: u32, total: u32) {
             store_id: index.to_string(),
             name: String::new(),
             description: None,
+            icon: None,
+            secret: None,
+            rarity: None,
             progress: if index < unlocked {
                 Progress::Unlocked { at: None }
             } else {
@@ -171,6 +191,7 @@ fn a_screen_reader_says_each_game_at_once(cx: &mut TestAppContext) {
             cover: None,
             playtime_minutes: Some(minutes),
             program: false,
+            details: Details::default(),
         };
         for name in ["Gone", "Late", "Pond"] {
             save(library, name, 3, 4);
@@ -372,4 +393,146 @@ fn a_game_without_a_cover_always_has_the_same_color() {
     colors.sort_unstable();
     colors.dedup();
     assert_eq!(colors.len(), 6, "they are not all the same");
+}
+
+impl App {
+    /// Where the cover of a game is, or `None` if it is not drawn.
+    fn cover(&mut self, game: &str) -> Option<Bounds<Pixels>> {
+        self.cx.run_until_parked_with_frame();
+        let selector = format!("cover-steam-{game}");
+        self.cx.debug_bounds(selector.leak())
+    }
+
+    fn press(&mut self, key: &str) {
+        self.cx.simulate_keystrokes(key);
+        self.cx.run_until_parked_with_frame();
+    }
+
+    /// The person presses Tab, or Shift and Tab.
+    fn tab(&mut self, forward: bool) {
+        self.shelf.update_in(&mut self.cx, |shelf, window, cx| {
+            shelf.move_focus(forward, window, cx);
+        });
+        self.cx.run_until_parked_with_frame();
+    }
+
+    /// The name of the game that has the focus.
+    fn focused(&mut self) -> Option<String> {
+        self.shelf.update_in(&mut self.cx, |shelf, window, _| {
+            let (_, game) = shelf.focused(window)?;
+            Some(game.name.clone())
+        })
+    }
+
+    fn opened(&self) -> Vec<String> {
+        self.opened.take()
+    }
+}
+
+#[gpui::test]
+fn a_game_opens_with_a_click_with_enter_and_with_space(cx: &mut TestAppContext) {
+    let mut app = App::new(cx, to_finish(4));
+    let second = app.cover("Game 001").unwrap().center();
+    app.cx.simulate_click(second, Modifiers::default());
+    assert_eq!(app.opened(), ["Game 001"]);
+    assert_eq!(app.focused().as_deref(), Some("Game 001"));
+    for key in ["enter", "space"] {
+        app.tab(true);
+        app.press(key);
+    }
+    assert_eq!(app.opened(), ["Game 002", "Game 003"]);
+}
+
+#[gpui::test]
+fn tab_goes_through_every_game_even_if_it_is_not_drawn(cx: &mut TestAppContext) {
+    let mut app = App::new(cx, |library| {
+        to_finish(40)(library);
+        for index in 40..60 {
+            save(library, &format!("Game {index:03}"), 5, 5);
+        }
+    });
+    let all: Vec<_> = (0..60).map(|index| format!("Game {index:03}")).collect();
+    let window = px(640.);
+    let mut go = |forward, expected: &[String]| {
+        for name in expected {
+            app.tab(forward);
+            assert_eq!(app.focused().as_ref(), Some(name));
+            let cover = app.cover(name).expect("it is drawn");
+            // All of it, with its outline.
+            assert!(cover.top() >= px(6.), "{name}: {cover:?}");
+            assert!(cover.bottom() + px(6.) <= window, "{name}: {cover:?}");
+        }
+    };
+    go(true, &all);
+    let back: Vec<_> = all.iter().rev().skip(1).cloned().collect();
+    go(false, &back);
+}
+
+#[gpui::test]
+fn the_focus_stays_in_its_game(cx: &mut TestAppContext) {
+    let mut app = App::new(cx, to_finish(60));
+    for _ in 0..2 {
+        app.tab(true);
+    }
+    assert_eq!(app.focused().as_deref(), Some("Game 001"));
+    // It is far from what is seen, and the games before it change.
+    app.scroll(Move::End);
+    for index in 0..4 {
+        app.arrives(&format!("New {index}"), 9, 10);
+    }
+    let has_focus = app.cx.update(|window, cx| window.focused(cx).is_some());
+    assert!(has_focus);
+    assert_eq!(app.focused().as_deref(), Some("Game 001"));
+    app.press("enter");
+    assert_eq!(app.opened(), ["Game 001"], "the keyboard still reaches it");
+    app.tab(true);
+    assert_eq!(app.focused().as_deref(), Some("Game 002"));
+    assert!(app.cover("Game 002").unwrap().bottom() < px(640.));
+}
+
+/// The color of what goes around a cover, 3 pixels away from it, or `None`.
+fn outline(app: &mut App, game: &str) -> Option<u32> {
+    let cover = app.cover(game).unwrap();
+    app.cx.update(|window, _| {
+        let around = cover.dilate(px(6.)).scale(window.scale_factor());
+        let quads = window.painted_quads();
+        let outline = quads.iter().find(|quad| {
+            quad.bounds == around && quad.border_widths.top.0 == 3. * window.scale_factor()
+        })?;
+        let color = outline.border_color;
+        (color.a > 0.).then(|| Rgba::from(color).into())
+    })
+}
+
+#[gpui::test]
+fn the_outline_does_not_move_any_cover(cx: &mut TestAppContext) {
+    let mut app = App::new(cx, to_finish(9));
+    let places = |app: &mut App| -> Vec<_> {
+        (0..6)
+            .map(|index| app.cover(&format!("Game {index:03}")).unwrap())
+            .collect()
+    };
+    let colors = Colors::for_appearance(gpui::WindowAppearance::Light);
+    let before = places(&mut app);
+    assert_eq!(outline(&mut app, "Game 001"), None);
+
+    let name = before[1].bottom_left() + point(px(10.), px(20.));
+    app.cx.simulate_mouse_move(name, None, Modifiers::default());
+    assert_eq!(outline(&mut app, "Game 001"), Some(colors.brand.into()));
+    assert_eq!(outline(&mut app, "Game 000"), None);
+    assert_eq!(places(&mut app), before);
+
+    app.press("a");
+    app.tab(true);
+    assert_eq!(outline(&mut app, "Game 000"), Some(colors.text.into()));
+    assert_eq!(
+        outline(&mut app, "Game 001"),
+        None,
+        "the keyboard has it now"
+    );
+    assert_eq!(places(&mut app), before);
+
+    // It is only for the keyboard.
+    app.cx.simulate_mouse_move(name, None, Modifiers::default());
+    assert_eq!(outline(&mut app, "Game 000"), None);
 }

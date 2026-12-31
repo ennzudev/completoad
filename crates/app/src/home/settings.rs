@@ -3,17 +3,15 @@
 use std::mem;
 
 use completoad_core::{i18n::TextId, library::Theme};
-use gpui::{
-    Context, Div, FontWeight, Role, Stateful, Task, Toggled, div, prelude::*, px, relative,
-};
+use gpui::{Context, Div, FontWeight, Role, Stateful, Task, Toggled, div, prelude::*, px};
 
 use super::{
     Action, Home, SavedKey,
     key::KeyForm,
     notice::{Stopped, Trouble},
-    view::{Style, cup, ring},
+    view::{Style, cup, ring, section_title},
 };
-use crate::{brand, colors::Colors, data};
+use crate::{colors::Colors, data};
 
 /// Where a person says who can see their games.
 pub const PRIVACY_PAGE: &str = "https://steamcommunity.com/my/edit/settings";
@@ -39,16 +37,11 @@ impl Home {
 
     fn section_title(&self, title: TextId) -> Stateful<Div> {
         let title = self.texts.get(title);
-        div()
+        section_title(title.clone())
             .id(title.clone())
             .role(Role::Heading)
             .aria_level(1)
-            .aria_label(title.clone())
-            .font_family(brand::TITLE_FONT)
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_size(px(21.))
-            .line_height(relative(1.2))
-            .child(title)
+            .aria_label(title)
     }
 
     /// Changes the colors now, and saves them even if a sync has the library.
@@ -243,6 +236,7 @@ impl Home {
         } else {
             below.role(Role::Alert).text_color(colors.error).children(
                 form.problem
+                    .clone()
                     .map(|problem| self.with_bold_words(problem, colors.error)),
             )
         };
