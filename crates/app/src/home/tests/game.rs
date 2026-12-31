@@ -661,6 +661,52 @@ fn the_focus_is_not_lost_in_the_shelf(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_new_game_has_the_focus_when_it_comes_back_to_another_place(cx: &mut TestAppContext) {
+    // The new one was played, so it is the only game to finish and goes at the top.
+    let all = || {
+        let mut games = listed(61);
+        games[60].playtime_minutes = Some(150);
+        games
+    };
+    let mut app = App::open(cx, Some(KEY), |library| {
+        let games = all();
+        library.start_sync(Store::Steam, ACCOUNT, &games).unwrap();
+        for game in &games[..60] {
+            library
+                .finish_game(
+                    Store::Steam,
+                    game,
+                    &[achievement("0")],
+                    Timestamp(1_700_000_000),
+                )
+                .unwrap();
+        }
+        library.leave_incomplete(Store::Steam, "61").unwrap();
+    });
+    app.click("cover-steam-61");
+    app.press("escape");
+    let new = format!("Game 61, {NOT_BROUGHT_IN}");
+    assert_eq!(app.focused().as_deref(), Some(&*new));
+    app.press("enter");
+    app.sees(&[NOT_BROUGHT_IN]);
+
+    // It is not in the shelf while it waits for its turn.
+    let mut library = app.start_sync();
+    library.start_sync(Store::Steam, ACCOUNT, &all()).unwrap();
+    app.receive(Event::Listed(Shelf::read(&library).unwrap()));
+
+    // It has no achievements, so now it is the last one and nobody sees it.
+    library
+        .finish_game(Store::Steam, &all()[60], &[], Timestamp(1_700_000_000))
+        .unwrap();
+    let saved = library.game(Store::Steam, "61").unwrap().unwrap();
+    app.finished(Finished::Saved(saved));
+    app.press("escape");
+    assert_eq!(app.detail(), None);
+    assert_eq!(app.focused().as_deref(), Some("Game 61"));
+}
+
+#[gpui::test]
 fn the_shelf_keeps_its_images_and_the_game_lets_go_of_its_own(cx: &mut TestAppContext) {
     let with_covers = |library: &mut Library| {
         let games: Vec<_> = (1..=3)
