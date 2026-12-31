@@ -253,9 +253,22 @@ pub fn button(
 
 /// Goes around what has the focus of the keyboard, without moving anything.
 pub fn ring(gap: Rgba, color: Rgba) -> Vec<BoxShadow> {
-    let around =
-        |color: Rgba, width| BoxShadow::new(px(0.), px(0.), color.into()).spread_radius(px(width));
     vec![around(color, 4.), around(gap, 2.)]
+}
+
+/// An outline that does not take any space.
+pub fn around(color: Rgba, width: f32) -> BoxShadow {
+    BoxShadow::new(px(0.), px(0.), color.into()).spread_radius(px(width))
+}
+
+/// How the title of a section looks. Each screen says what a screen reader knows about it.
+pub fn section_title(title: String) -> Div {
+    div()
+        .font_family(brand::TITLE_FONT)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(21.))
+        .line_height(relative(1.2))
+        .child(title)
 }
 
 /// Takes the `**` out of a text, and says where the words between them are.

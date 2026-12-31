@@ -10,9 +10,9 @@ use completoad_core::{
     shelf::Note,
 };
 use gpui::{
-    AnyElement, AvailableSpace, Bounds, BoxShadow, Context, Div, FontWeight, ObjectFit, Pixels,
-    Point, Role, SharedString, Stateful, Text, Toggled, Window, canvas, div, img, list, point,
-    prelude::*, px, relative, size,
+    AnyElement, AvailableSpace, Bounds, Context, Div, FontWeight, ObjectFit, Pixels, Point, Role,
+    SharedString, Stateful, Text, Toggled, Window, canvas, div, img, list, point, prelude::*, px,
+    relative, size,
 };
 
 use super::{Asked, DetailView, Row, Stop};
@@ -20,7 +20,7 @@ use crate::{
     brand::{self, Icon},
     colors::Colors,
     covers::{Place, Shown},
-    home::{MENU_WIDTH, Style, accessible, button, cup, ring},
+    home::{MENU_WIDTH, Style, accessible, around, button, cup, ring, section_title},
     scrollbar::scrollbar,
     shelf::{no_cover, progress_bar},
     title_bar,
@@ -855,19 +855,6 @@ impl DetailView {
 /// About how many lines a text of the descriptions takes.
 fn lines(text: &str, width: f32) -> f32 {
     (text.chars().count() as f32 * 7. / width).ceil().max(1.)
-}
-
-fn around(color: gpui::Rgba, width: f32) -> BoxShadow {
-    BoxShadow::new(px(0.), px(0.), color.into()).spread_radius(px(width))
-}
-
-fn section_title(title: String) -> Div {
-    div()
-        .font_family(brand::TITLE_FONT)
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(21.))
-        .line_height(relative(1.2))
-        .child(title)
 }
 
 impl Render for DetailView {

@@ -30,7 +30,7 @@ use gpui::{
 };
 
 pub use menu::MENU_WIDTH;
-pub use view::{Style, accessible, button, cup, ring};
+pub use view::{Style, accessible, around, button, cup, ring, section_title};
 
 use closed::Closed;
 use connect::{Back, Connect};
