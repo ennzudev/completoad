@@ -65,6 +65,15 @@ impl App {
         });
     }
 
+    /// Opens the app again with the same folder. What was only in memory is no longer there.
+    fn open_again(&mut self) {
+        let language = (self.home).read_with(&self.cx, |home, _| home.texts.tag().to_owned());
+        let folder = self.folder.path().to_owned();
+        let library = data::open_library(Some(&folder));
+        let steam = self.steam.clone();
+        (self.home, self.cx) = open_in(&language, &mut self.cx, library, Some(folder), steam);
+    }
+
     fn unlist_the_second_game(&mut self) {
         self.home.update(&mut self.cx, |home, _| {
             let library = home.library.as_mut().unwrap();
@@ -168,6 +177,23 @@ fn situations() -> Vec<Situation> {
                  continúa.",
                 "Steam is not taking more requests for now. 1 game to go; wait a few minutes and \
                  continue.",
+            ],
+        },
+        Situation {
+            happen: |app| {
+                app.sync_with(|steam| steam.fail(SECOND, Failure::Offline));
+                app.open_again();
+            },
+            title: ONE_LEFT,
+            detail: [
+                "Quedaron pendientes la última vez.",
+                "They were left from last time.",
+            ],
+            button: CONTINUE,
+            goes: Goes::Continue,
+            settings: [
+                "Falta 1 juego. Los demás ya están guardados.",
+                "1 game to go. The rest are already saved.",
             ],
         },
         Situation {
