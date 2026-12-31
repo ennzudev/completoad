@@ -1,10 +1,8 @@
 <div align="center">
 
 <h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="crates/app/assets/completoad-logo-dark.svg">
-    <img src="crates/app/assets/completoad-logo-light.svg" alt="Completoad" width="380">
-  </picture>
+  <img src="crates/app/assets/completoad-logo-light.svg#gh-light-mode-only" alt="Completoad" width="380">
+  <img src="crates/app/assets/completoad-logo-dark.svg#gh-dark-mode-only" alt="Completoad" width="380">
 </h1>
 
 **Mira lo que te falta en cada juego.**<br>
@@ -14,10 +12,8 @@ Una app de escritorio gratuita y de código abierto para quienes terminan sus ju
 
 [English](README.md) · Español
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/images/shelf-es-dark.webp">
-  <img src=".github/images/shelf-es-light.webp" alt="El Estante de Completoad: primero los juegos por cerrar, cada uno con su portada y cuántos logros lleva, y debajo los juegos al 100%." width="900">
-</picture>
+<img src=".github/images/shelf-es-light.webp#gh-light-mode-only" alt="El Estante de Completoad: primero los juegos por cerrar, cada uno con su portada y cuántos logros lleva, y debajo los juegos al 100%." width="900">
+<img src=".github/images/shelf-es-dark.webp#gh-dark-mode-only" alt="El Estante de Completoad: primero los juegos por cerrar, cada uno con su portada y cuántos logros lleva, y debajo los juegos al 100%." width="900">
 
 <sub>La app como está hoy. Los juegos y sus portadas son inventados para esta imagen.</sub>
 

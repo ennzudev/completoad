@@ -1,10 +1,8 @@
 <div align="center">
 
 <h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="crates/app/assets/completoad-logo-dark.svg">
-    <img src="crates/app/assets/completoad-logo-light.svg" alt="Completoad" width="380">
-  </picture>
+  <img src="crates/app/assets/completoad-logo-light.svg#gh-light-mode-only" alt="Completoad" width="380">
+  <img src="crates/app/assets/completoad-logo-dark.svg#gh-dark-mode-only" alt="Completoad" width="380">
 </h1>
 
 **See what is left in every game.**<br>
@@ -14,10 +12,8 @@ A free, open source desktop app for people who finish their games.
 
 English · [Español](README.es.md)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/images/shelf-en-dark.webp">
-  <img src=".github/images/shelf-en-light.webp" alt="The shelf of Completoad: the games to finish first, each with its cover and how many achievements it has, and below them the games at 100%." width="900">
-</picture>
+<img src=".github/images/shelf-en-light.webp#gh-light-mode-only" alt="The shelf of Completoad: the games to finish first, each with its cover and how many achievements it has, and below them the games at 100%." width="900">
+<img src=".github/images/shelf-en-dark.webp#gh-dark-mode-only" alt="The shelf of Completoad: the games to finish first, each with its cover and how many achievements it has, and below them the games at 100%." width="900">
 
 <sub>The app as it is today. The games and their covers are made up for this picture.</sub>
 
