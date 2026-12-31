@@ -1245,11 +1245,11 @@ fn what_the_store_said_about_an_achievement_is_not_forgotten() {
         rarity: Some(rarity),
         ..pending("a")
     };
-    save(&mut library, game, &[known("a.jpg", true, 739)]);
+    save(&mut library, game, &[known("a.jpg", true, 604)]);
     save(&mut library, game, &[pending("a")]);
     assert_eq!(
         library.achievements(game).unwrap(),
-        [known("a.jpg", true, 739)]
+        [known("a.jpg", true, 604)]
     );
 
     save(&mut library, game, &[known("b.jpg", false, 0)]);

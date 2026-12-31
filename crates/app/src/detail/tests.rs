@@ -16,8 +16,8 @@ use tempfile::TempDir;
 use super::*;
 use crate::{colors::Colors, covers::tests::FakeServer, home::MENU_WIDTH};
 
-/// 21 February 2024, at 1:03.
-const LAST: Timestamp = Timestamp(1_708_477_380);
+/// 21 June 2022, at 8:05.
+const LAST: Timestamp = Timestamp(1_655_798_700);
 const NOW: Timestamp = Timestamp(1_800_000_000);
 const DAY: i64 = 24 * 60 * 60;
 
@@ -213,15 +213,15 @@ fn pond() -> ListedGame {
         store_id: "10".to_owned(),
         name: "Pond".to_owned(),
         cover: Some("10/small.jpg".to_owned()),
-        playtime_minutes: Some(252),
+        playtime_minutes: Some(150),
         program: false,
         details: Details {
             large_cover: Some("10/large.jpg".to_owned()),
             developers: Some("Frog House".to_owned()),
-            released_at: Some(Timestamp(1_600_819_200)),
+            released_at: Some(Timestamp(1_500_000_000)),
             reviews: Some(Reviews {
-                positive: 95,
-                count: 114_979,
+                positive: 90,
+                count: 12_345,
             }),
         },
     }
@@ -244,7 +244,7 @@ fn pending(id: &str) -> Achievement {
         description: Some(format!("How to {id}")),
         icon: Some(format!("10/{id}.jpg")),
         secret: Some(false),
-        rarity: Some(122),
+        rarity: Some(125),
         progress: Progress::Pending,
     }
 }
@@ -295,18 +295,18 @@ const TOP_EN: [&str; 7] = [
     "Pond",
     "Steam",
     "Frog House",
-    "Sep 23, 2020",
-    "4.8 ★ from 114,979",
-    "4.2 h played",
+    "Jul 14, 2017",
+    "4.5 ★ from 12,345",
+    "2.5 h played",
 ];
 const TOP_ES: [&str; 7] = [
     "Estante",
     "Pond",
     "Steam",
     "Frog House",
-    "23 sep 2020",
-    "4.8 ★ de 114,979",
-    "4.2 h jugadas",
+    "14 jul 2017",
+    "4.5 ★ de 12,345",
+    "2.5 h jugadas",
 ];
 
 fn and<'a>(top: [&'a str; 7], rest: &[&'a str]) -> Vec<&'a str> {
@@ -333,11 +333,11 @@ fn a_game_says_what_is_missing_and_what_the_person_has(cx: &mut TestAppContext) 
                 "2 of 4",
                 "Missing 2, from most to least common",
                 "Name b, How to b, 70% of players have it",
-                "Name a, How to a, 12.2% of players have it",
+                "Name a, How to a, 12.5% of players have it",
                 "Unlocked 2",
                 "Name c",
                 "Name d",
-                "Name c, How to c, Feb 21, 2024, 1:03 AM",
+                "Name c, How to c, Jun 21, 2022, 8:05 AM",
             ],
         ),
         &and(
@@ -346,11 +346,11 @@ fn a_game_says_what_is_missing_and_what_the_person_has(cx: &mut TestAppContext) 
                 "2 de 4",
                 "Faltan 2, del más común al más raro",
                 "Name b, How to b, Lo tiene el 70%",
-                "Name a, How to a, Lo tiene el 12.2%",
+                "Name a, How to a, Lo tiene el 12.5%",
                 "Ya los tienes 2",
                 "Name c",
                 "Name d",
-                "Name c, How to c, 21 feb 2024, 1:03 a.m.",
+                "Name c, How to c, 21 jun 2022, 8:05 a.m.",
             ],
         ),
     );
@@ -366,20 +366,20 @@ fn a_completed_game_says_when(cx: &mut TestAppContext) {
             TOP_EN,
             &[
                 "1 of 1",
-                "Completed on Feb 21, 2024, 1:03 AM",
+                "Completed on Jun 21, 2022, 8:05 AM",
                 "Unlocked 1",
                 "Name a",
-                "Name a, How to a, Feb 21, 2024, 1:03 AM",
+                "Name a, How to a, Jun 21, 2022, 8:05 AM",
             ],
         ),
         &and(
             TOP_ES,
             &[
                 "1 de 1",
-                "Completado el 21 feb 2024, 1:03 a.m.",
+                "Completado el 21 jun 2022, 8:05 a.m.",
                 "Ya los tienes 1",
                 "Name a",
-                "Name a, How to a, 21 feb 2024, 1:03 a.m.",
+                "Name a, How to a, 21 jun 2022, 8:05 a.m.",
             ],
         ),
     );
@@ -426,24 +426,24 @@ fn a_completed_game_says_when(cx: &mut TestAppContext) {
             TOP_EN,
             &[
                 "1 of 2",
-                "Completed on Feb 21, 2024, 1:03 AM. 1 new achievement came out later.",
+                "Completed on Jun 21, 2022, 8:05 AM. 1 new achievement came out later.",
                 "Missing 1",
-                "Name b, How to b, 12.2% of players have it",
+                "Name b, How to b, 12.5% of players have it",
                 "Unlocked 1",
                 "Name a",
-                "Name a, How to a, Feb 21, 2024, 1:03 AM",
+                "Name a, How to a, Jun 21, 2022, 8:05 AM",
             ],
         ),
         &and(
             TOP_ES,
             &[
                 "1 de 2",
-                "Completado el 21 feb 2024, 1:03 a.m. Después salió 1 logro nuevo.",
+                "Completado el 21 jun 2022, 8:05 a.m. Después salió 1 logro nuevo.",
                 "Falta 1",
-                "Name b, How to b, Lo tiene el 12.2%",
+                "Name b, How to b, Lo tiene el 12.5%",
                 "Ya los tienes 1",
                 "Name a",
-                "Name a, How to a, 21 feb 2024, 1:03 a.m.",
+                "Name a, How to a, 21 jun 2022, 8:05 a.m.",
             ],
         ),
     );
@@ -491,7 +491,7 @@ fn a_game_says_how_it_is(cx: &mut TestAppContext) {
             "0 of 1",
             "It is no longer in your Steam library. Your achievements stay here.",
             "Missing 1",
-            "Name a, How to a, 12.2% of players have it",
+            "Name a, How to a, 12.5% of players have it",
         ],
         &[
             "Estante",
@@ -500,7 +500,7 @@ fn a_game_says_how_it_is(cx: &mut TestAppContext) {
             "0 de 1",
             "Ya no está en tu biblioteca de Steam. Tus logros se quedan aquí.",
             "Falta 1",
-            "Name a, How to a, Lo tiene el 12.2%",
+            "Name a, How to a, Lo tiene el 12.5%",
         ],
     );
 
@@ -523,7 +523,7 @@ fn a_game_says_how_it_is(cx: &mut TestAppContext) {
             "0 of 1",
             "It was not updated in the last sync. You see what was saved last.",
             "Missing 1",
-            "Name a, How to a, 12.2% of players have it",
+            "Name a, How to a, 12.5% of players have it",
         ],
         &[
             "Estante",
@@ -532,7 +532,7 @@ fn a_game_says_how_it_is(cx: &mut TestAppContext) {
             "0 de 1",
             "No se actualizó en la última sincronización. Ves lo último que se guardó.",
             "Falta 1",
-            "Name a, How to a, Lo tiene el 12.2%",
+            "Name a, How to a, Lo tiene el 12.5%",
         ],
     );
     says(
@@ -648,7 +648,7 @@ fn without_a_sync_no_description_is_seen(cx: &mut TestAppContext) {
             "Missing 1",
             "Sync to see the descriptions. Until then, we do not know which ones are secret.",
             "Sync",
-            "Name a, 12.2% of players have it",
+            "Name a, 12.5% of players have it",
         ],
         &[
             "Estante",
@@ -658,7 +658,7 @@ fn without_a_sync_no_description_is_seen(cx: &mut TestAppContext) {
             "Falta 1",
             "Sincroniza para ver las descripciones. Antes de eso no sabemos cuáles son secretas.",
             "Sincronizar",
-            "Name a, Lo tiene el 12.2%",
+            "Name a, Lo tiene el 12.5%",
         ],
     );
 }
@@ -752,7 +752,7 @@ fn a_long_game_has_a_bar_to_jump(cx: &mut TestAppContext) {
 fn the_chosen_one_stays_in_sight(cx: &mut TestAppContext) {
     let mut app = App::open(cx, "en", with(pond(), many(1, 200)));
     app.click("unlocked-u002");
-    app.sees("Name u002, How to u002, Feb 19, 2024, 1:03 AM");
+    app.sees("Name u002, How to u002, Jun 19, 2022, 8:05 AM");
     let free = app.bounds("chosen").unwrap().top();
     for _ in 0..3 {
         app.scroll(Move::PageDown);
@@ -760,7 +760,7 @@ fn the_chosen_one_stays_in_sight(cx: &mut TestAppContext) {
     let fixed = app.bounds("chosen").unwrap();
     assert!(free > fixed.top());
     assert_eq!(fixed.top(), px(36.));
-    app.sees("Name u002, How to u002, Feb 19, 2024, 1:03 AM");
+    app.sees("Name u002, How to u002, Jun 19, 2022, 8:05 AM");
 
     // The bar to jump goes above it.
     let mut app = App::open(cx, "en", with(pond(), many(31, 200)));
@@ -913,7 +913,7 @@ fn a_sync_changes_the_game_without_moving_it(cx: &mut TestAppContext) {
     app.sync(&all);
     assert_eq!(app.bounds("chosen").unwrap(), title);
     assert_eq!(top(&app), before);
-    app.sees("Name u007, How to u007, Feb 14, 2024, 1:03 AM");
+    app.sees("Name u007, How to u007, Jun 14, 2022, 8:05 AM");
     assert_eq!(app.chosen(), ["Unlocked 202"]);
 }
 
@@ -1185,7 +1185,7 @@ fn the_column_can_be_narrow_or_wide(cx: &mut TestAppContext) {
     app.scroll(Move::PageDown);
     app.resize(960., 640.);
     assert_eq!(app.chosen(), ["Name u030"]);
-    app.sees("Name u030, How to u030, Jan 22, 2024, 1:03 AM");
+    app.sees("Name u030, How to u030, May 22, 2022, 8:05 AM");
 }
 
 #[gpui::test]

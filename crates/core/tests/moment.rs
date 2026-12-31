@@ -32,12 +32,12 @@ fn a_date_has_the_time_that_the_clocks_had_then() {
 
 #[test]
 fn the_day_depends_on_the_place() {
-    // The release of a game, at 04:20 in UTC.
-    let release = 1_303_186_800;
-    assert_eq!(moment(release, &TimeZone::UTC), (2011, 4, 19, 4, 20));
+    // The release of a game, at 02:40 in UTC.
+    let release = 1_500_000_000;
+    assert_eq!(moment(release, &TimeZone::UTC), (2017, 7, 14, 2, 40));
     assert_eq!(
         moment(release, &zone("America/Mexico_City")),
-        (2011, 4, 18, 23, 20)
+        (2017, 7, 13, 21, 40)
     );
 }
 

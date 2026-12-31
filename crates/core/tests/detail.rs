@@ -62,14 +62,14 @@ fn pond() -> ListedGame {
         store_id: "10".to_owned(),
         name: "Pond".to_owned(),
         cover: Some("small.jpg".to_owned()),
-        playtime_minutes: Some(252),
+        playtime_minutes: Some(150),
         program: false,
         details: Details {
             large_cover: Some("large.jpg".to_owned()),
             developers: Some("Studio".to_owned()),
             released_at: Some(EARLIER),
             reviews: Some(Reviews {
-                positive: 95,
+                positive: 90,
                 count: 10,
             }),
         },
@@ -114,7 +114,7 @@ fn a_game_has_everything_that_the_store_says_about_it() {
     assert_eq!((detail.store, &*detail.store_id), (Store::Steam, "10"));
     assert_eq!(detail.name, "Pond");
     assert_eq!(detail.cover.as_deref(), Some("small.jpg"));
-    assert_eq!(detail.playtime_minutes, Some(252));
+    assert_eq!(detail.playtime_minutes, Some(150));
     assert_eq!(detail.details, pond().details);
     assert_eq!(detail.progress(), Some((1, 2)));
     assert_eq!((detail.note, detail.completed), (None, None));
@@ -148,7 +148,7 @@ fn the_missing_ones_go_from_the_most_common_to_the_rarest() {
     };
     folder.sync(&[
         with("rare", Some(50)),
-        with("common", Some(739)),
+        with("common", Some(604)),
         with("unknown", None),
         with("first of two", Some(17)),
         with("second of two", Some(17)),
@@ -162,7 +162,7 @@ fn the_missing_ones_go_from_the_most_common_to_the_rarest() {
         .map(|missing| (missing.store_id, missing.rarity))
         .collect();
     let expected = [
-        ("common", Some(739)),
+        ("common", Some(604)),
         ("rare", Some(50)),
         ("first of two", Some(17)),
         ("second of two", Some(17)),
@@ -355,13 +355,13 @@ fn the_hours_are_only_said_if_there_are_some() {
     };
     assert_eq!(hours(None), None);
     assert_eq!(hours(Some(0)), None);
-    for minutes in [1, 13, 59] {
+    for minutes in [1, 20, 59] {
         assert_eq!(
             hours(Some(minutes)),
             Some(TextId::DetailMinutes { minutes })
         );
     }
-    for minutes in [60, 252] {
+    for minutes in [60, 150] {
         let hours_played = Decimal::divide(minutes, 60);
         let expected = TextId::DetailHours {
             hours: hours_played,
@@ -424,12 +424,12 @@ fn the_page_of_the_store_is_said_with_stars_and_a_date() {
     folder.sync(&[]);
     let mut detail = folder.detail();
     // At this time it is still the day before in America.
-    detail.details.released_at = Some(Timestamp(1_303_186_800));
+    detail.details.released_at = Some(Timestamp(1_500_000_000));
     let text = detail.released().expect("it has a date");
     let english = Texts::for_tag("en");
-    assert_eq!(english.get(text), "Apr 19, 2011", "as in the store");
+    assert_eq!(english.get(text), "Jul 14, 2017", "as in the store");
     let text = detail.reviews().expect("it has reviews");
-    assert_eq!(english.get(text), "4.8 ★ from 10");
+    assert_eq!(english.get(text), "4.5 ★ from 10");
 
     detail.details = Details::default();
     assert_eq!((detail.released(), detail.reviews()), (None, None));

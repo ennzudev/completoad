@@ -306,10 +306,10 @@ fn page(developers: &[&str]) -> Value {
         .collect();
     json!({
         "basic_info": {"short_description": "A pond.", "developers": developers},
-        "release": {"steam_release_date": 1_303_186_800},
+        "release": {"steam_release_date": 1_500_000_000},
         "reviews": {
             "summary_filtered": {
-                "review_count": 23_429, "percent_positive": 95, "review_score": 9,
+                "review_count": 12_345, "percent_positive": 90, "review_score": 8,
             },
             "counts_all_purchases": true,
         },
@@ -1554,10 +1554,10 @@ fn all_details() -> Details {
     Details {
         large_cover: Some("steam/apps/10/large_2x.jpg?t=1700000000".to_owned()),
         developers: Some("Studio".to_owned()),
-        released_at: Some(Timestamp(1_303_186_800)),
+        released_at: Some(Timestamp(1_500_000_000)),
         reviews: Some(Reviews {
-            positive: 95,
-            count: 23_429,
+            positive: 90,
+            count: 12_345,
         }),
     }
 }
@@ -1579,7 +1579,7 @@ fn the_page_of_a_game_says_who_made_it_when_and_what_people_think() {
             ..game(10, &[])
         },
         FakeGame {
-            page: page(&["Orteil", "DashNet"]),
+            page: page(&["First", "Second"]),
             ..game(20, &[])
         },
     ]);
@@ -1593,7 +1593,7 @@ fn the_page_of_a_game_says_who_made_it_when_and_what_people_think() {
             all_details(),
             Details {
                 large_cover: None,
-                developers: Some("Orteil, DashNet".to_owned()),
+                developers: Some("First, Second".to_owned()),
                 ..all_details()
             }
         ]
@@ -1699,8 +1699,8 @@ fn each_achievement_has_its_icon_its_rarity_and_whether_it_is_secret() {
     type Case = (Value, (Option<&'static str>, Option<bool>, Option<u16>));
     let cases: Vec<Case> = vec![
         (
-            json!({"hidden": false, "icon": "0a1b.jpg", "player_percent_unlocked": "73.9"}),
-            (Some("0a1b.jpg"), Some(false), Some(739)),
+            json!({"hidden": false, "icon": "0a1b.jpg", "player_percent_unlocked": "60.4"}),
+            (Some("0a1b.jpg"), Some(false), Some(604)),
         ),
         (
             json!({"hidden": true, "icon": "", "player_percent_unlocked": "0.0"}),

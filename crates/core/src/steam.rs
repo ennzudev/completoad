@@ -525,7 +525,7 @@ fn reviews(reviews: &Value) -> Option<Reviews> {
     })
 }
 
-/// How many players have an achievement, in tenths of a percent. Steam writes it as text: `73.9`.
+/// How many players have an achievement, in tenths of a percent. Steam writes it as text: `60.4`.
 fn rarity(percent: &Value) -> Option<u16> {
     let percent: f64 = percent.as_str()?.parse().ok()?;
     (0.0..=100.0)

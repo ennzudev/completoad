@@ -588,10 +588,10 @@ mod tests {
             let texts = Texts::for_tag(tag);
             for (minutes, expected) in [
                 (60, "1"),
-                (252, "4.2"),
+                (150, "2.5"),
                 (357, "6"),
                 (600, "10"),
-                (212_244, "3,537.4"),
+                (74_070, "1,234.5"),
             ] {
                 let text = hours(&texts, minutes);
                 assert_eq!(text.split(' ').next(), Some(expected), "{text}");
@@ -599,7 +599,7 @@ mod tests {
         }
         let languages = languages_with([language("qaa", "detail-hours = { $hours }")]);
         let texts = Texts::from_languages(&languages, "qaa");
-        assert_eq!(hours(&texts, 212_244), "3.537,4");
+        assert_eq!(hours(&texts, 74_070), "1.234,5");
     }
 
     #[test]
@@ -625,16 +625,16 @@ mod tests {
             (23, "23:05 or 11:05 pm"),
         ] {
             let at = Moment {
-                year: 2024,
-                month: 2,
+                year: 2022,
+                month: 6,
                 day: 21,
                 hour,
                 minute: 5,
             };
-            assert_eq!(texts.get(TextId::Date { at }), "2024/2/21");
+            assert_eq!(texts.get(TextId::Date { at }), "2022/6/21");
             assert_eq!(texts.get(TextId::TimeOfDay { at }), expected);
             let both = texts.get(TextId::DetailCompleted { at });
-            assert_eq!(both, format!("2024/2/21, {expected}"));
+            assert_eq!(both, format!("2022/6/21, {expected}"));
         }
     }
 
@@ -643,11 +643,11 @@ mod tests {
         for tag in ["en", "es"] {
             let texts = Texts::for_tag(tag);
             let at = |month, hour| Moment {
-                year: 2024,
+                year: 2022,
                 month,
                 day: 21,
                 hour,
-                minute: 3,
+                minute: 5,
             };
             let months: BTreeSet<_> = (1..=12)
                 .map(|month| texts.get(TextId::Date { at: at(month, 0) }))
@@ -655,13 +655,13 @@ mod tests {
             assert_eq!(months.len(), 12, "{months:?}");
             for date in months {
                 let mut words = date.split([' ', ',']);
-                assert!(words.any(|word| word == "2024"), "{date}");
+                assert!(words.any(|word| word == "2022"), "{date}");
                 let mut words = date.split([' ', ',']);
                 assert!(words.any(|word| word == "21"), "{date}");
             }
             let [morning, evening] = [1, 13].map(|hour| {
                 let time = texts.get(TextId::TimeOfDay { at: at(1, hour) });
-                assert!(time.starts_with("1:03 "), "{time}");
+                assert!(time.starts_with("1:05 "), "{time}");
                 time
             });
             assert_ne!(morning, evening);
