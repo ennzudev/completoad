@@ -32,7 +32,7 @@ cargo test --workspace --locked
 
 In a debug build, the library is `library.db` in the `Completoad Dev` folder: in `%LOCALAPPDATA%` on Windows, `~/.local/share` on Linux and `~/Library/Application Support` on macOS. In release it is in `Completoad`, the folder of the app you use every day.
 
-The covers of the games are in the `covers` folder, next to the library. You can delete it: the app downloads them again.
+The covers of the games are in the `covers` folder and the icons of their achievements in `icons`, both next to the library. You can delete them: the app downloads them again.
 
 `COMPLETOAD_DATA_DIR` replaces that folder. Set it before you run a branch in release, or to start with an empty library.
 
