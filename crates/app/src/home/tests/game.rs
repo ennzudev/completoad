@@ -577,6 +577,48 @@ fn the_focus_goes_to_the_way_back_when_the_bar_to_jump_goes_away(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn what_has_the_focus_keeps_it_when_nobody_sees_it(cx: &mut TestAppContext) {
+    let resize = |app: &mut App, width, height| {
+        app.cx
+            .simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+        app.cx.run_until_parked_with_frame();
+    };
+    // Two of these have the same columns.
+    let sizes = [(900., 600.), (910., 600.), (1_500., 700.), (1_000., 640.)];
+
+    let mut app = App::open(cx, Some(KEY), games(60));
+    app.click("cover-steam-2");
+    app.press("escape");
+    app.home.update(&mut app.cx, |home, cx| {
+        let end = crate::rows::Move::End;
+        home.shelf.update(cx, |shelf, cx| shelf.scroll(end, cx));
+    });
+    for (width, height) in sizes {
+        resize(&mut app, width, height);
+        assert_eq!(app.focused().as_deref(), Some("Game 2, 0 of 2"));
+    }
+    let mut library = app.start_sync();
+    app.receive(Event::Listed(Shelf::read(&library).unwrap()));
+    app.saved(&mut library, &[achievement("0"), unlocked("1")]);
+    assert_eq!(app.focused().as_deref(), Some("Game 2, 1 of 2"));
+
+    let mut app = App::open(cx, Some(KEY), games(60));
+    app.press("end");
+    app.click("cover-steam-59");
+    app.press("tab");
+    let secret = "Secret, reveal the description of Name 0";
+    assert_eq!(app.focused().as_deref(), Some(secret));
+    app.press("end");
+    for (width, height) in sizes {
+        resize(&mut app, width, height);
+        assert_eq!(app.focused().as_deref(), Some(secret));
+    }
+    let detail = app.detail().unwrap();
+    detail.update(&mut app.cx, |detail, cx| detail.read(cx));
+    assert_eq!(app.focused().as_deref(), Some(secret));
+}
+
+#[gpui::test]
 fn the_focus_is_not_lost_in_the_shelf(cx: &mut TestAppContext) {
     let goes_on = |app: &mut App| {
         app.press("tab");
