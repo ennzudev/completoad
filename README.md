@@ -29,6 +29,14 @@ English · [Español](README.es.md)
 - **Shows what is missing.** Each game opens with the achievements that you do not have, from the most common to the rarest, and the ones that you do. A secret stays secret until you ask.
 - **Remembers when.** It keeps the date and time that Steam gives for each achievement.
 - **Speaks English and Spanish**, in light and in dark.
+- **Light and fast.** It is written in Rust, opens in under half a second and uses about 70 MB of memory. With 1,000 games, almost the same.<br><sub>Measured at rest on Windows 11 with a Ryzen 7 7800X3D, in December 2026.</sub>
+
+<div align="center">
+
+<img src=".github/images/game-en-light.webp#gh-light-mode-only" alt="The screen of a game: its cover at the left, and at the right the three achievements that are missing, with how many players have each one, and the ones that are unlocked." width="900">
+<img src=".github/images/game-en-dark.webp#gh-dark-mode-only" alt="The screen of a game: its cover at the left, and at the right the three achievements that are missing, with how many players have each one, and the ones that are unlocked." width="900">
+
+</div>
 
 ## What comes next
 

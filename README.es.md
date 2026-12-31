@@ -29,6 +29,14 @@ Una app de escritorio gratuita y de código abierto para quienes terminan sus ju
 - **Muestra qué te falta.** Cada juego se abre con los logros que no tienes, del más común al más raro, y con los que ya tienes. Un secreto sigue siendo secreto hasta que lo pides.
 - **Recuerda cuándo.** Guarda la fecha y la hora que Steam da de cada logro.
 - **Habla español e inglés**, en claro y en oscuro.
+- **Ligera y rápida.** Está hecha en Rust, abre en menos de medio segundo y usa unos 70 MB de memoria. Con 1000 juegos, casi lo mismo.<br><sub>Medido en reposo en Windows 11 con un Ryzen 7 7800X3D, en diciembre de 2026.</sub>
+
+<div align="center">
+
+<img src=".github/images/game-es-light.webp#gh-light-mode-only" alt="La pantalla de un juego: su portada a la izquierda y, a la derecha, los tres logros que faltan, con cuántos jugadores tienen cada uno, y los que ya están." width="900">
+<img src=".github/images/game-es-dark.webp#gh-dark-mode-only" alt="La pantalla de un juego: su portada a la izquierda y, a la derecha, los tres logros que faltan, con cuántos jugadores tienen cada uno, y los que ya están." width="900">
+
+</div>
 
 ## Qué sigue
 
