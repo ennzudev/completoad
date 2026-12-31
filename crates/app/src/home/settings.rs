@@ -172,11 +172,8 @@ impl Home {
                 ..
             })
         );
-        let below = match &self.key_form {
-            Some(form) => Some(self.key_form(form, cx)),
-            None if needs_public_profile => Some(self.how_to_be_public(cx)),
-            None => None,
-        };
+        let how_to_be_public = needs_public_profile.then(|| self.how_to_be_public(cx));
+        let key_form = self.key_form.as_ref().map(|form| self.key_form(form, cx));
         div()
             .child(self.section_title(TextId::SettingsStores))
             .child(
@@ -188,7 +185,8 @@ impl Home {
                     .flex_col()
                     .gap(px(8.))
                     .child(self.steam(cx))
-                    .children(below),
+                    .children(how_to_be_public)
+                    .children(key_form),
             )
     }
 

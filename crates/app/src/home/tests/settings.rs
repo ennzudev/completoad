@@ -140,6 +140,40 @@ impl App {
     }
 }
 
+/// The person can sync while the form is open, and what they wrote stays there.
+#[gpui::test]
+fn how_to_make_the_profile_public_goes_before_the_form(cx: &mut TestAppContext) {
+    let mut app = App::changing_the_key(cx);
+    app.cx.simulate_input("abc");
+    let private = r#"{"response":{}}"#;
+    app.steam.answer("GetOwnedGames", 200, None, private);
+    app.click("sync");
+    app.sees(&["Your profile is private"]);
+    app.click("menu-shelf");
+    app.click("notice-button");
+    app.sees(&["Once you change it, come back here and sync.", FORM]);
+    assert_eq!(app.new_key(), "abc");
+    assert_eq!(
+        app.buttons()[4..],
+        [
+            "Change key",
+            "Sync",
+            "Open Steam privacy settings",
+            "Save",
+            "Cancel",
+            "Get a key"
+        ]
+    );
+    app.click("open-privacy");
+    let opened = app.cx.platform().opened_url();
+    let page = "https://steamcommunity.com/my/edit/settings";
+    assert_eq!(opened.as_deref(), Some(page));
+
+    app.click("close-key-form");
+    app.does_not_see(&[FORM]);
+    app.sees(&["Once you change it, come back here and sync."]);
+}
+
 #[gpui::test]
 fn while_it_checks_the_new_key_it_cannot_be_changed(cx: &mut TestAppContext) {
     let mut app = App::changing_the_key(cx);
