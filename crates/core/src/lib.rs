@@ -5,5 +5,6 @@ pub mod detail;
 pub mod i18n;
 pub mod library;
 pub mod moment;
+pub mod search;
 pub mod shelf;
 pub mod steam;

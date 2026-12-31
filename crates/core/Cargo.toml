@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 fluent-bundle.workspace = true
+icu_normalizer.workspace = true
 jiff.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
