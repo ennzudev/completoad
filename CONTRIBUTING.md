@@ -59,7 +59,7 @@ Deleting the folder does not delete the key. To do that, open Credential Manager
 The texts are in `locales/`, one file per language, in the [Fluent](https://projectfluent.org/fluent/guide/) format. You do not need to change any screen.
 
 1. Copy `locales/en.ftl` to `locales/<tag>.ftl`. The tag is the code of the language, such as `fr`, or `pt-BR` if it is only for one region.
-2. Translate what comes after each `=`. Do not change what comes before it. If you leave a text out, delete its line and the app will show it in English. Keep names such as `{ $count }` as they are: the app puts a number there. When a text changes with that number, it has one line for each [plural form](https://projectfluent.org/fluent/guide/selectors.html), such as `[one]`. Use the forms of your language. `date` and `time` say how to write every date and every time: put their parts in the order of your language.
+2. Translate what comes after each `=`. Do not change what comes before it. If you leave a text out, delete its line and the app will show it in English. Keep names such as `{ $count }` as they are: the app puts a number there. When a text changes with that number, it has one line for each [plural form](https://projectfluent.org/fluent/guide/selectors.html), such as `[one]`. Use the forms of your language. `date` and `time` say how to write every date and every time: put their parts in the order of your language. These two are the only ones that you cannot leave out: other texts use them, and Fluent only looks for them in the same file.
 3. Add one line to the list in `crates/core/src/i18n.rs`, with the tag, the name of the language in that language, and what it puts between the thousands and before the decimals of a number:
 
    ```rust
