@@ -39,7 +39,8 @@ pub struct CoverImages {
     wanted: Vec<Wanted>,
     ready: HashMap<Cover, Ready>,
     loading: HashMap<Cover, Task<()>>,
-    failed: HashMap<Cover, Failed>,
+    /// With the width of the last time that it was tried.
+    failed: HashMap<Cover, (Failed, u32)>,
 }
 
 struct Ready {
@@ -90,7 +91,7 @@ impl CoverImages {
     pub fn get(&self, cover: &Cover) -> Shown {
         match self.ready.get(cover) {
             Some(ready) => Shown::Image(ready.image.clone()),
-            None if self.failed.get(cover) == Some(&Failed::Nothing) => Shown::Nothing,
+            None if self.has_nothing(cover) => Shown::Nothing,
             None => Shown::NotYet,
         }
     }
@@ -129,9 +130,15 @@ impl CoverImages {
     fn is_missing(&self, Wanted { cover, width }: &Wanted) -> bool {
         let failed = self.failed.get(cover);
         match self.ready.get(cover) {
-            Some(ready) => ready.width != *width || !(ready.is_current || failed.is_some()),
-            None => failed != Some(&Failed::Nothing),
+            Some(ready) if ready.width == *width => !ready.is_current && failed.is_none(),
+            // The folder can have it for this width. If it does not, the one before stays.
+            Some(_) => failed.is_none_or(|(_, tried)| tried != width),
+            None => !self.has_nothing(cover),
         }
+    }
+
+    fn has_nothing(&self, cover: &Cover) -> bool {
+        matches!(self.failed.get(cover), Some((Failed::Nothing, _)))
     }
 
     fn arrived(&mut self, wanted: &Wanted, image: RenderImage, is_current: bool, cx: &mut App) {
@@ -150,10 +157,15 @@ impl CoverImages {
     }
 
     /// It ended, well or not.
-    fn finished(&mut self, cover: &Cover, failed: Option<Failed>, cx: &mut Context<ShelfView>) {
+    fn finished(
+        &mut self,
+        Wanted { cover, width }: &Wanted,
+        failed: Option<Failed>,
+        cx: &mut Context<ShelfView>,
+    ) {
         self.loading.remove(cover);
         if let Some(failed) = failed {
-            self.failed.insert(cover.clone(), failed);
+            self.failed.insert(cover.clone(), (failed, *width));
         }
         self.load_more(cx);
     }
@@ -198,7 +210,7 @@ fn load(
             }
         }
         let _ = shelf.update(cx, |shelf, cx| {
-            shelf.covers.finished(&cover, failed, cx);
+            shelf.covers.finished(&wanted, failed, cx);
             cx.notify();
         });
     })

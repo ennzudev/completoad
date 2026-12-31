@@ -312,6 +312,58 @@ fn another_scale_has_its_own_images(cx: &mut TestAppContext) {
     assert_eq!(app.server.asked(), Vec::<String>::new());
 }
 
+impl App {
+    /// Moves the window to a screen with another scale. It fails if the covers never stop loading.
+    #[track_caller]
+    fn change_scale(&mut self, scale: f32) {
+        self.cx.simulate_scale_factor_change(scale);
+        self.cx.run_frame();
+        let stops = (0..1_000).any(|_| !self.cx.tick());
+        assert!(stops, "it keeps loading them");
+        self.cx.run_until_parked_with_frame();
+    }
+
+    fn image_ids(&self) -> Vec<gpui::ImageId> {
+        let images = self.images().into_iter();
+        images.map(|(_, image)| image.id).collect()
+    }
+}
+
+/// The folder can be deleted while the app is open.
+#[gpui::test]
+fn a_cover_that_is_no_longer_there_is_tried_once_with_each_scale(cx: &mut TestAppContext) {
+    let app = &mut App::new(cx, 3);
+    let all = [path(0), path(1), path(2)];
+    let before = app.image_ids();
+    std::fs::remove_dir_all(app.folder.path().join("covers")).unwrap();
+    for path in &all {
+        app.server.breaks(path, None);
+    }
+    app.server.asked();
+
+    app.change_scale(1.5);
+    let mut asked = app.server.asked();
+    asked.sort_unstable();
+    assert_eq!(asked, all);
+    // The ones that were there are still seen, also if the person goes back to the first scale.
+    assert_eq!(app.image_ids(), before);
+    app.server.works();
+    for scale in [2., 1., 1.5] {
+        app.change_scale(scale);
+        assert_eq!(app.image_ids(), before);
+        assert_eq!(app.server.asked(), Vec::<String>::new());
+    }
+
+    // The next sync brings them.
+    app.try_again();
+    assert_eq!(app.server.asked().len(), 3);
+    for (before, after) in before.into_iter().zip(app.image_ids()) {
+        assert_ne!(before, after);
+    }
+    app.change_scale(1.);
+    assert_eq!(app.server.asked(), Vec::<String>::new(), "they are saved");
+}
+
 #[test]
 fn an_image_is_never_made_larger() {
     let size = |width, height, wanted, format| {
