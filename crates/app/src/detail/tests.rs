@@ -917,6 +917,102 @@ fn a_sync_changes_the_game_without_moving_it(cx: &mut TestAppContext) {
     assert_eq!(app.chosen(), ["Unlocked 202"]);
 }
 
+impl App {
+    /// Moves the list until a row is the one at the top, a little hidden.
+    fn leave_at_the_top(&mut self, row: &Row) {
+        self.view.update(&mut self.cx, |view, cx| {
+            view.list.scroll_to(ListOffset {
+                item_ix: view.place_of(row).unwrap(),
+                offset_in_item: px(5.),
+            });
+            cx.notify();
+        });
+        self.cx.run_until_parked_with_frame();
+        assert_eq!(self.at_the_top(), (row.clone(), px(5.)));
+    }
+
+    fn at_the_top(&self) -> (Row, Pixels) {
+        self.view.read_with(&self.cx, |view, _| {
+            let top = view.list.logical_scroll_top();
+            (view.rows[top.item_ix].clone(), top.offset_in_item)
+        })
+    }
+}
+
+/// Where the list begins, below the buttons of the window.
+const LIST: Pixels = px(36.);
+
+#[gpui::test]
+fn the_next_one_is_at_the_top_when_the_notice_to_sync_goes_away(cx: &mut TestAppContext) {
+    let unknown = |all: Vec<Achievement>| -> Vec<Achievement> {
+        let unknown = |one| Achievement {
+            secret: None,
+            ..one
+        };
+        all.into_iter().map(unknown).collect()
+    };
+    let mut all = many(20, 200);
+    let mut app = App::open(cx, "en", with(pond(), unknown(all.clone())));
+    app.leave_at_the_top(&Row::NeedsSync);
+    app.sync(&all);
+    assert_eq!(app.at_the_top(), (Row::Missing(0), px(0.)));
+    assert_eq!(app.bounds("icon-m000").unwrap().top(), LIST + px(10.));
+
+    // The person got the one that went after it.
+    let mut app = App::open(cx, "en", with(pond(), unknown(all.clone())));
+    app.leave_at_the_top(&Row::NeedsSync);
+    all[0].progress = Progress::Unlocked { at: Some(NOW) };
+    app.sync(&all);
+    assert_eq!(app.at_the_top(), (Row::Missing(0), px(0.)));
+    assert_eq!(app.bounds("icon-m001").unwrap().top(), LIST + px(10.));
+
+    // The bar to jump does not hide it.
+    let all = many(40, 200);
+    let mut app = App::open(cx, "en", with(pond(), unknown(all.clone())));
+    app.leave_at_the_top(&Row::NeedsSync);
+    app.sync(&all);
+    let bar = app.bounds("jump").unwrap();
+    assert_eq!(
+        app.bounds("icon-m000").unwrap().top(),
+        bar.bottom() + px(10.)
+    );
+}
+
+#[gpui::test]
+fn the_next_one_is_at_the_top_when_the_bar_to_jump_goes_away(cx: &mut TestAppContext) {
+    let mut all = many(31, 200);
+    let mut app = App::open(cx, "en", with(pond(), all.clone()));
+    app.leave_at_the_top(&Row::Jump);
+    all[7].progress = Progress::Unlocked { at: Some(NOW) };
+    app.sync(&all);
+    assert_eq!(app.at_the_top(), (Row::MissingTitle, px(0.)));
+    assert_eq!(app.bounds("title-missing").unwrap().top(), LIST);
+}
+
+#[gpui::test]
+fn the_next_one_is_at_the_top_when_nothing_is_missing(cx: &mut TestAppContext) {
+    let got = |all: &[Achievement]| -> Vec<Achievement> {
+        let got = |one: &Achievement| Achievement {
+            progress: Progress::Unlocked { at: Some(LAST) },
+            ..one.clone()
+        };
+        all.iter().map(got).collect()
+    };
+    let all = many(3, 200);
+    let mut app = App::open(cx, "en", with(pond(), all.clone()));
+    app.leave_at_the_top(&Row::MissingTitle);
+    app.sync(&got(&all));
+    assert_eq!(app.at_the_top(), (Row::UnlockedTitle, px(0.)));
+    assert_eq!(app.bounds("title-unlocked").unwrap().top(), LIST);
+
+    // Nothing that went after it is still there, so the closest one is above.
+    let all = many(200, 0);
+    let mut app = App::open(cx, "en", with(pond(), all.clone()));
+    app.leave_at_the_top(&Row::MissingTitle);
+    app.sync(&got(&all));
+    assert_eq!(app.at_the_top(), (Row::Top, px(0.)));
+}
+
 fn image_of(app: &mut App) -> &'static str {
     app.cx.run_until_parked_with_frame();
     app.view

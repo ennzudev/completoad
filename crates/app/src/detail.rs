@@ -135,10 +135,17 @@ enum Stop {
 }
 
 /// What was at the top of the list, to keep it there when the rows change.
-enum Held {
+struct Held {
+    /// It goes first. Then the ones that went after it and the ones that went before, from the
+    /// closest, in case it is not there anymore.
+    marks: Vec<Mark>,
+    offset_in_item: Pixels,
+}
+
+/// What tells a row from the others, even if it is in another place later.
+enum Mark {
     Row(Row),
-    /// The achievement and the ones that went after it, in case it is not there anymore.
-    Missing(Vec<String>),
+    Missing(String),
     Icon(usize),
 }
 
@@ -210,8 +217,7 @@ impl DetailView {
             Ok(None) => return cx.emit(Asked::Leave),
             Err(_) => None,
         };
-        let top = self.list.logical_scroll_top();
-        let held = self.held(top.item_ix);
+        let held = self.held();
         self.is_unreadable = detail.is_none();
         if let Some(detail) = detail {
             if self.chosen.is_none() {
@@ -220,45 +226,54 @@ impl DetailView {
             self.detail = Some(detail);
         }
         self.arrange(cx);
-        self.go_to(held, top.offset_in_item);
+        self.go_to(&held);
         cx.notify();
     }
 
-    fn held(&self, row: usize) -> Held {
-        match (self.rows.get(row), &self.detail) {
-            (Some(Row::Missing(index)), Some(detail)) => {
-                let missing = detail.missing[*index..].iter();
-                Held::Missing(missing.map(|one| one.store_id.clone()).collect())
+    fn held(&self) -> Held {
+        let top = self.list.logical_scroll_top();
+        let (before, after) = self.rows.split_at(top.item_ix.min(self.rows.len()));
+        // The end is always there, so it says nothing about where the person was.
+        let after = after.iter().filter(|row| **row != Row::End);
+        let rows = after.chain(before.iter().rev());
+        let mark = |row: &Row| match row {
+            Row::Missing(index) => {
+                let one = &self.detail.as_ref()?.missing[*index];
+                Some(Mark::Missing(one.store_id.clone()))
             }
-            (Some(Row::Icons(icons)), _) => Held::Icon(icons.start),
-            (row, _) => Held::Row(row.cloned().unwrap_or(Row::Top)),
+            Row::Icons(icons) => Some(Mark::Icon(icons.start)),
+            row => Some(Mark::Row(row.clone())),
+        };
+        Held {
+            marks: rows.filter_map(mark).collect(),
+            offset_in_item: top.offset_in_item,
         }
     }
 
-    /// Leaves something at the top of the list, or what is closest to it.
-    fn go_to(&self, held: Held, offset_in_item: Pixels) {
-        let missing = |id: &String| {
-            let mut missing = self.detail.iter().flat_map(|detail| &detail.missing);
-            missing.position(|one| one.store_id == *id)
-        };
-        let place = match held {
-            Held::Row(row) => self.place_of(&row),
-            Held::Missing(ids) => {
-                let row = ids.iter().find_map(missing).map(Row::Missing);
-                self.place_of(&row.unwrap_or(Row::UnlockedTitle))
-            }
-            Held::Icon(index) => {
-                let has_it = |row: &Row| matches!(row, Row::Icons(icons) if icons.end > index);
+    /// Leaves at the top of the list what was there, or what was closest to it.
+    fn go_to(&mut self, held: &Held) {
+        let missing = self.detail.iter().flat_map(|detail| &detail.missing);
+        let missing: HashMap<_, _> = missing.map(|one| &one.store_id).zip(0..).collect();
+        let place = |mark: &Mark| match mark {
+            Mark::Row(row) => self.place_of(row),
+            Mark::Missing(id) => self.place_of(&Row::Missing(*missing.get(id)?)),
+            Mark::Icon(index) => {
+                let has_it = |row: &Row| matches!(row, Row::Icons(icons) if icons.end > *index);
                 self.rows.iter().position(has_it)
             }
         };
-        self.list.scroll_to(match place {
-            Some(item_ix) => ListOffset {
-                item_ix,
-                offset_in_item,
-            },
-            None => ListOffset::default(),
-        });
+        let mut marks = held.marks.iter().enumerate();
+        // The name of the game is always there.
+        let found = marks.find_map(|(order, mark)| Some((order, place(mark)?)));
+        let (order, row) = found.unwrap_or_default();
+        if order == 0 {
+            self.list.scroll_to(ListOffset {
+                item_ix: row,
+                offset_in_item: held.offset_in_item,
+            });
+        } else {
+            self.put_at_the_top(row, self.hidden_above(&self.rows[row]));
+        }
     }
 
     fn place_of(&self, row: &Row) -> Option<usize> {
@@ -274,10 +289,9 @@ impl DetailView {
         self.width = width;
         self.is_new_width = true;
         if !same_columns {
-            let top = self.list.logical_scroll_top();
-            let held = self.held(top.item_ix);
+            let held = self.held();
             self.arrange(cx);
-            self.go_to(held, top.offset_in_item);
+            self.go_to(&held);
         }
     }
 
@@ -456,6 +470,16 @@ impl DetailView {
         self.list.scroll_by(-from_top);
     }
 
+    /// The same, and corrects it once the rows above it are drawn.
+    fn put_at_the_top(&mut self, row: usize, from_top: Pixels) {
+        self.put(row, from_top);
+        self.aim = Some(Aim {
+            row,
+            from_top: Some(from_top),
+            tries: 3,
+        });
+    }
+
     /// Moves the list if what was drawn is not where it was meant to be.
     fn correct_aim(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(aim) = self.aim.take() else {
@@ -588,13 +612,7 @@ impl DetailView {
         // Its title goes just below the bar.
         const TITLE: Pixels = px(44.);
         if let Some(row) = self.place_of(to) {
-            let from_top = TITLE - px(self.space_above(to));
-            self.put(row, from_top);
-            self.aim = Some(Aim {
-                row,
-                from_top: Some(from_top),
-                tries: 3,
-            });
+            self.put_at_the_top(row, TITLE - px(self.space_above(to)));
             cx.notify();
         }
     }
