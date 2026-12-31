@@ -116,12 +116,16 @@ impl Home {
             return;
         };
         match event {
-            Event::Listed(shelf) => self.shelf.update(cx, |view, cx| view.set(shelf, cx)),
+            Event::Listed(shelf) => {
+                self.shelf.update(cx, |view, cx| view.set(shelf, cx));
+                self.read_game_again(cx);
+            }
             Event::Progress(progress) => {
                 *syncing = Syncing {
                     progress: Some((progress.done, progress.total)),
                     pause: None,
                 };
+                self.game_finished(&progress, cx);
                 if let Some(finished) = progress.finished {
                     self.shelf.update(cx, |view, cx| view.update(finished, cx));
                 }
@@ -173,6 +177,7 @@ impl Home {
         if let Some(contents) = done.contents {
             self.has(contents, cx);
         }
+        self.read_game_again(cx);
         self.stopped = done.result.err().map(|error| {
             eprintln!("Could not bring the games: {error}");
             Stopped {

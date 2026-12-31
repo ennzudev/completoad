@@ -85,6 +85,8 @@ pub enum Icon {
     Pause,
     Alert,
     Offline,
+    Back,
+    Trophy,
     Minimize,
     Maximize,
     Restore,
@@ -100,6 +102,8 @@ impl Icon {
             Self::Pause => include_bytes!("../assets/icons/pause.svg"),
             Self::Alert => include_bytes!("../assets/icons/alert.svg"),
             Self::Offline => include_bytes!("../assets/icons/offline.svg"),
+            Self::Back => include_bytes!("../assets/icons/back.svg"),
+            Self::Trophy => include_bytes!("../assets/icons/trophy.svg"),
             Self::Minimize => include_bytes!("../assets/icons/minimize.svg"),
             Self::Maximize => include_bytes!("../assets/icons/maximize.svg"),
             Self::Restore => include_bytes!("../assets/icons/restore.svg"),
@@ -114,6 +118,16 @@ pub fn icon(icon: Icon, color: Rgba) -> Svg {
         .data(icon.source())
         .flex_none()
         .size(px(18.))
+        .text_color(color)
+}
+
+/// The toad of the logo in a single color, which goes with what is completed.
+pub fn mark(color: Rgba) -> Svg {
+    svg()
+        .data(include_bytes!("../assets/icons/mark.svg"))
+        .flex_none()
+        .w(px(18.))
+        .h(px(16.))
         .text_color(color)
 }
 

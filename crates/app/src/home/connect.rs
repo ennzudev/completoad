@@ -82,7 +82,7 @@ impl Home {
         let back = match &self.screen {
             Screen::Connect(connect) => connect.back,
             Screen::Settings => Back::Settings,
-            Screen::Shelf | Screen::Closed(_) => Back::Shelf,
+            Screen::Shelf | Screen::Closed(_) | Screen::Game(_) => Back::Shelf,
         };
         self.key_field
             .update(cx, |field, cx| field.set_text("", cx));

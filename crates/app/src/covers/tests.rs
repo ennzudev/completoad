@@ -17,14 +17,11 @@ use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 use tempfile::TempDir;
 
 use super::*;
-use crate::{
-    colors::Colors,
-    shelf::{Move, ShelfView},
-};
+use crate::{colors::Colors, rows::Move, shelf::ShelfView};
 
 /// Gives the same image for each path, except the ones that a test breaks.
 #[derive(Default)]
-struct FakeServer {
+pub struct FakeServer {
     broken: Mutex<HashMap<String, Option<Vec<u8>>>>,
     asked: Mutex<Vec<String>>,
 }
@@ -39,20 +36,29 @@ impl Download for FakeServer {
 
 impl FakeServer {
     /// The covers since the last time that a test asked.
-    fn asked(&self) -> Vec<String> {
+    pub fn asked(&self) -> Vec<String> {
         std::mem::take(&mut self.asked.lock().unwrap())
     }
 
-    fn breaks(&self, path: &str, answer: Option<Vec<u8>>) {
+    pub fn breaks(&self, path: &str, answer: Option<Vec<u8>>) {
         self.broken.lock().unwrap().insert(path.to_owned(), answer);
     }
 
-    fn works(&self) {
+    pub fn works(&self) {
         self.broken.lock().unwrap().clear();
     }
 }
 
-fn png(width: u32, height: u32) -> Vec<u8> {
+impl CoverImages {
+    /// The addresses of the images that are in memory.
+    pub fn in_memory(&self) -> Vec<String> {
+        let mut paths: Vec<_> = self.ready.keys().map(|one| one.path.clone()).collect();
+        paths.sort_unstable();
+        paths
+    }
+}
+
+pub fn png(width: u32, height: u32) -> Vec<u8> {
     encoded(width, height, ImageFormat::Png)
 }
 
@@ -486,6 +492,25 @@ fn an_icon_is_a_square() {
     };
     assert_eq!(icon(256), size(52, 52));
     assert_eq!(icon(32), size(32, 32));
+}
+
+#[test]
+fn an_image_that_two_places_need_is_only_once() {
+    let wanted = |game, width| Wanted {
+        picture: cover(game),
+        size: size(width, width * 3 / 2),
+    };
+    let shelf = vec![wanted(0, 140), wanted(1, 140), wanted(2, 140)];
+    let detail = vec![wanted(1, 320), wanted(3, 320)];
+    assert_eq!(
+        all_of(&[shelf, detail]),
+        [
+            wanted(1, 320),
+            wanted(3, 320),
+            wanted(0, 140),
+            wanted(2, 140)
+        ]
+    );
 }
 
 #[test]

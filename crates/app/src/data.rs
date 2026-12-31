@@ -10,6 +10,7 @@ use std::{
 
 use completoad_core::{
     covers::Covers,
+    detail::Detail,
     library::{self, Library, Store, SyncState, Theme},
     shelf::Shelf,
 };
@@ -95,6 +96,19 @@ fn open(folder: Option<&Path>) -> Result<Opened, Box<dyn Error>> {
         contents,
         covers: Arc::new(Covers::open(folder)),
     })
+}
+
+/// Reads a game through another connection, for the same reason as below. It is `None` if it could
+/// not be read.
+pub fn read_detail(folder: Option<&Path>, store: Store, store_id: &str) -> Option<Detail> {
+    let read = || -> Result<Detail, Box<dyn Error>> {
+        let folder = folder.ok_or("there is no folder")?;
+        let library = Library::open(&folder.join(LIBRARY_FILE))?;
+        Ok(Detail::read(&library, store, store_id)?.ok_or("it is not in the library")?)
+    };
+    read()
+        .inspect_err(|error| eprintln!("Could not read a game: {error}"))
+        .ok()
 }
 
 /// Saves the colors of the app through another connection, because the library can be with a sync,

@@ -2,7 +2,7 @@
 //! together would not fit in the memory that the app can use.
 
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -29,11 +29,20 @@ pub struct Wanted {
     pub size: Size<u32>,
 }
 
+/// Who shows images. Each one says which ones it needs, and does not take the ones of the other.
+#[derive(Clone, Copy)]
+pub enum Place {
+    Shelf,
+    Detail,
+}
+
 pub struct CoverImages {
     server: Arc<dyn Download>,
     /// `None` until the library opens.
     folder: Option<Arc<Covers>>,
-    /// The ones that matter the most go first.
+    /// What each place asked for.
+    asked: [Vec<Wanted>; 2],
+    /// All of it, with each image only once. The ones that matter the most go first.
     wanted: Vec<Wanted>,
     ready: HashMap<Picture, Ready>,
     loading: HashMap<Picture, Task<()>>,
@@ -58,6 +67,7 @@ enum Failed {
 }
 
 /// What can be shown of an image.
+#[derive(Clone)]
 pub enum Shown {
     Image(Arc<RenderImage>),
     /// It can still arrive.
@@ -70,6 +80,7 @@ impl CoverImages {
         Self {
             server,
             folder: None,
+            asked: Default::default(),
             wanted: Vec::new(),
             ready: HashMap::new(),
             loading: HashMap::new(),
@@ -95,17 +106,25 @@ impl CoverImages {
         }
     }
 
-    /// Lets go of every image that is not here, and brings the ones that are missing.
-    pub fn show(&mut self, wanted: Vec<Wanted>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.wanted != wanted {
-            let pictures: HashSet<_> = wanted.iter().map(|wanted| &wanted.picture).collect();
+    /// Lets go of every image that no place needs anymore, and brings the ones that are missing.
+    pub fn show(
+        &mut self,
+        place: Place,
+        wanted: Vec<Wanted>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let asked = &mut self.asked[place as usize];
+        if *asked != wanted {
+            *asked = wanted;
+            self.wanted = all_of(&self.asked);
+            let pictures: HashSet<_> = self.wanted.iter().map(|wanted| &wanted.picture).collect();
             for (_, ready) in self
                 .ready
                 .extract_if(|picture, _| !pictures.contains(picture))
             {
                 cx.drop_image(ready.image, Some(window));
             }
-            self.wanted = wanted;
         }
         self.load_more(cx);
     }
@@ -172,6 +191,23 @@ impl CoverImages {
         }
         self.load_more(cx);
     }
+}
+
+/// What all the places need. The detail goes first, because when it needs something it is in front.
+/// An image that both need is only once, in its largest size.
+fn all_of([shelf, detail]: &[Vec<Wanted>; 2]) -> Vec<Wanted> {
+    let mut all: Vec<Wanted> = Vec::new();
+    let mut places: HashMap<&Picture, usize> = HashMap::new();
+    for wanted in detail.iter().chain(shelf) {
+        match places.get(&wanted.picture) {
+            Some(place) => all[*place].size = all[*place].size.max(&wanted.size),
+            None => {
+                places.insert(&wanted.picture, all.len());
+                all.push(wanted.clone());
+            }
+        }
+    }
+    all
 }
 
 /// Shows the image of the folder, and then downloads it if it is not the current one. Without a

@@ -8,7 +8,9 @@ use gpui::{
     Stateful, StyledText, Svg, Text, Window, div, prelude::*, px, relative, svg,
 };
 
-use super::{Action, FocusNext, FocusPrevious, Home, MoveShelf, SavedKey, Screen};
+use super::{
+    Action, ChooseBeside, CloseGame, FocusNext, FocusPrevious, Home, SavedKey, Screen, Scroll,
+};
 use crate::{
     brand,
     colors::Colors,
@@ -42,17 +44,46 @@ impl Render for Home {
                 let settings = self.settings(cx);
                 self.beside_the_menu(settings, cx)
             }
+            Screen::Game(detail) => {
+                let detail = detail.clone();
+                let can_sync = self.can_run(Action::Sync);
+                detail.update(cx, |detail, _| detail.allow_sync(can_sync));
+                // Its cover goes up to the top of the window.
+                let detail = div().flex_1().min_w_0().h_full().child(detail);
+                div().size_full().flex().child(self.menu(cx)).child(detail)
+            }
         };
-        let is_shelf = matches!(self.screen, Screen::Shelf);
+        let keys = match self.screen {
+            Screen::Shelf => Some("Shelf"),
+            Screen::Game(_) => Some("Game"),
+            _ => None,
+        };
         div()
             .track_focus(&self.focus_handle)
-            .when(is_shelf, |home| home.key_context("Shelf"))
-            .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
-            .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| window.focus_prev(cx)))
-            .on_action(cx.listener(|home, _: &Submit, window, cx| home.submit(window, cx)))
-            .on_action(cx.listener(|home, MoveShelf(to): &MoveShelf, _, cx| {
-                home.shelf.update(cx, |shelf, cx| shelf.scroll(*to, cx));
+            .when_some(keys, |home, keys| home.key_context(keys))
+            .on_action(cx.listener(|home, _: &FocusNext, window, cx| {
+                home.move_focus(true, window, cx);
             }))
+            .on_action(cx.listener(|home, _: &FocusPrevious, window, cx| {
+                home.move_focus(false, window, cx);
+            }))
+            .on_action(cx.listener(|home, _: &Submit, window, cx| home.submit(window, cx)))
+            .on_action(
+                cx.listener(|home, Scroll(to): &Scroll, window, cx| match &home.screen {
+                    Screen::Game(detail) => {
+                        detail.update(cx, |detail, cx| detail.scroll(*to, window, cx));
+                    }
+                    _ => home.shelf.update(cx, |shelf, cx| shelf.scroll(*to, cx)),
+                }),
+            )
+            .on_action(
+                cx.listener(|home, ChooseBeside(forward): &ChooseBeside, window, cx| {
+                    if let Screen::Game(detail) = &home.screen {
+                        detail.update(cx, |detail, cx| detail.choose_beside(*forward, window, cx));
+                    }
+                }),
+            )
+            .on_action(cx.listener(|home, _: &CloseGame, window, cx| home.close_game(window, cx)))
             .size_full()
             .relative()
             .bg(colors.background)
@@ -136,42 +167,12 @@ impl Home {
         style: Style,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let colors = Colors::of(cx);
         let is_on = self.can_run(action);
-        let (background, hover, color) = match style {
-            Style::Main => (colors.brand, colors.brand_hover, colors.on_brand),
-            Style::Quiet => (colors.panel, colors.line, colors.text),
-            Style::Plain => (gpui::rgba(0), colors.line, colors.text),
-        };
         let (id, label) = action.button();
         let label = self.texts.get(label);
-        div()
-            .id(id)
-            .debug_selector(|| id.to_owned())
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .flex_none()
-            .min_h(px(36.))
-            .flex()
-            .items_center()
-            .px(px(14.))
-            .py(px(6.))
-            .rounded(px(7.))
-            .bg(background)
-            .text_color(color)
-            .font_weight(FontWeight::SEMIBOLD)
-            .line_height(relative(1.3))
-            .child(label)
-            .when(!is_on, |button| button.aria_disabled(true).opacity(0.55))
-            .when(is_on, |button| {
-                button
-                    .focusable()
-                    .tab_stop(true)
-                    .cursor_pointer()
-                    .hover(|button| button.bg(hover))
-                    .focus_visible(|button| button.shadow(ring(colors.background, colors.text)))
-                    .on_click(cx.listener(move |home, _, window, cx| home.run(action, window, cx)))
-            })
+        button(id, label, style, is_on, &Colors::of(cx)).when(is_on, |button| {
+            button.on_click(cx.listener(move |home, _, window, cx| home.run(action, window, cx)))
+        })
     }
 
     pub(super) fn title(&self, text: TextId) -> Stateful<Div> {
@@ -207,6 +208,47 @@ impl Home {
                 StyledText::new(text).with_highlights(bold.into_iter().map(|word| (word, style))),
             )
     }
+}
+
+/// How a button looks, and what the keyboard and a screen reader know about it.
+pub fn button(
+    id: &'static str,
+    label: String,
+    style: Style,
+    is_on: bool,
+    colors: &Colors,
+) -> Stateful<Div> {
+    let (background, hover, color) = match style {
+        Style::Main => (colors.brand, colors.brand_hover, colors.on_brand),
+        Style::Quiet => (colors.panel, colors.line, colors.text),
+        Style::Plain => (gpui::rgba(0), colors.line, colors.text),
+    };
+    div()
+        .id(id)
+        .debug_selector(|| id.to_owned())
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .flex_none()
+        .min_h(px(36.))
+        .flex()
+        .items_center()
+        .px(px(14.))
+        .py(px(6.))
+        .rounded(px(7.))
+        .bg(background)
+        .text_color(color)
+        .font_weight(FontWeight::SEMIBOLD)
+        .line_height(relative(1.3))
+        .child(label)
+        .when(!is_on, |button| button.aria_disabled(true).opacity(0.55))
+        .when(is_on, |button| {
+            button
+                .focusable()
+                .tab_stop(true)
+                .cursor_pointer()
+                .hover(|button| button.bg(hover))
+                .focus_visible(|button| button.shadow(ring(colors.background, colors.text)))
+        })
 }
 
 /// Goes around what has the focus of the keyboard, without moving anything.

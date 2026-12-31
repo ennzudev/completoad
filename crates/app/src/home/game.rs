@@ -1,0 +1,81 @@
+//! The screen of a game, and the way back to the shelf.
+
+use completoad_core::{
+    library::Store,
+    moment::TimeZone,
+    shelf::ShelfGame,
+    steam::{Finished, Progress},
+};
+use gpui::{Context, Window, prelude::*};
+
+use super::{Action, Home, Screen};
+use crate::{
+    covers::Place,
+    detail::{Asked, DetailView},
+};
+
+impl Home {
+    pub(super) fn open_game(
+        &mut self,
+        game: ShelfGame,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let detail = cx.new(|cx| {
+            DetailView::new(
+                self.texts.clone(),
+                TimeZone::system(),
+                self.images.clone(),
+                self.folder.clone(),
+                game,
+                self.revealed.clone(),
+                cx,
+            )
+        });
+        cx.subscribe_in(&detail, window, |home, _, asked, window, cx| match asked {
+            Asked::Back => home.close_game(window, cx),
+            Asked::Sync => home.run(Action::Sync, window, cx),
+        })
+        .detach();
+        self.go_to(Screen::Game(detail.clone()), window, cx);
+        detail.update(cx, |detail, cx| detail.focus(window, cx));
+    }
+
+    /// Goes back to the shelf, where the game has the focus.
+    pub(super) fn close_game(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Screen::Game(detail) = &self.screen else {
+            return;
+        };
+        let (store, store_id) = detail.read(cx).id();
+        self.show(Screen::Shelf, window, cx);
+        self.shelf
+            .update(cx, |shelf, cx| shelf.focus(store, &store_id, window, cx));
+    }
+
+    pub(super) fn forget_images_of_game(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.images.update(cx, |images, cx| {
+            images.show(Place::Detail, Vec::new(), window, cx)
+        });
+    }
+
+    /// The library has something new about the game that is open.
+    pub(super) fn read_game_again(&self, cx: &mut Context<Self>) {
+        if let Screen::Game(detail) = &self.screen {
+            detail.update(cx, |detail, cx| detail.read(cx));
+        }
+    }
+
+    /// The same, when a sync ends with a game.
+    pub(super) fn game_finished(&self, progress: &Progress, cx: &mut Context<Self>) {
+        let (store, store_id) = match &progress.finished {
+            Some(Finished::Saved(game)) => (game.store, &game.store_id),
+            Some(Finished::Incomplete(game)) => (Store::Steam, &game.store_id),
+            Some(Finished::LeftOut) | None => return,
+        };
+        if let Screen::Game(detail) = &self.screen
+            && detail.read(cx).id() == (store, store_id.clone())
+        {
+            self.read_game_again(cx);
+        }
+    }
+}
