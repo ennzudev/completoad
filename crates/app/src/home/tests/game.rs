@@ -303,14 +303,19 @@ fn a_sync_can_start_from_a_game(cx: &mut TestAppContext) {
         secret: None,
         ..achievement("a")
     };
-    // There is no key, so the button does nothing.
+    // There is no key, so the button does not work.
     let mut app = App::open(cx, None, only(vec![unknown.clone()]));
     app.click("cover-steam-2");
+    assert_eq!(app.work("Sync"), [false]);
     app.click("detail-sync");
     assert_eq!(app.steam.calls(), Vec::<String>::new());
+    app.press("tab");
+    assert_ne!(app.focused().as_deref(), Some("Sync"));
 
     let mut app = App::open(cx, Some(KEY), only(vec![unknown]));
     app.click("cover-steam-2");
+    // The one of the menu and the one of the game.
+    assert_eq!(app.work("Sync"), [true, true]);
     app.sees(&["Game 2", "0 of 1"]);
     app.click("detail-sync");
     assert!(!app.steam.calls().is_empty());
@@ -365,6 +370,21 @@ fn a_game_changes_when_the_sync_ends_with_it(cx: &mut TestAppContext) {
     app.press("escape");
     app.click("cover-steam-3");
     app.sees(&["Game 3", "0 of 7", "Missing 7, from most to least common"]);
+}
+
+#[gpui::test]
+fn a_game_that_arrives_incomplete_says_so(cx: &mut TestAppContext) {
+    let mut app = App::open(cx, Some(KEY), games(3));
+    app.click("cover-steam-2");
+    let mut library = app.start_sync();
+    library
+        .start_sync(Store::Steam, ACCOUNT, &listed(3))
+        .unwrap();
+    library.leave_incomplete(Store::Steam, "2").unwrap();
+    let not_updated = "It was not updated in the last sync. You see what was saved last.";
+    app.does_not_see(&[not_updated]);
+    app.finished(Finished::Incomplete(listed(2).remove(1)));
+    app.sees(&["Game 2", "0 of 2", not_updated]);
 }
 
 #[gpui::test]
