@@ -9,7 +9,7 @@ mod syncing;
 use std::{collections::HashMap, sync::Mutex};
 
 use completoad_core::{
-    covers::Covers,
+    covers::{Covers, Picture},
     library::{Details, ListedGame, Store},
     steam::{Failure, Key, Request, Response},
 };
@@ -52,8 +52,11 @@ impl Transport for FakeSteam {
 }
 
 impl Download for FakeSteam {
-    fn download(&self, path: &str) -> Option<Vec<u8>> {
-        assert!(path.ends_with(".png"), "nobody expected {path}");
+    fn download(&self, picture: &Picture) -> Option<Vec<u8>> {
+        assert!(
+            picture.path.ends_with(".png"),
+            "nobody expected {picture:?}"
+        );
         Some(crate::covers::tests::png(20, 30))
     }
 }

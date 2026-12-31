@@ -120,7 +120,7 @@ pub fn save_theme(folder: &Path, theme: Theme) -> Result<(), library::Error> {
 #[cfg(test)]
 mod tests {
     use completoad_core::{
-        covers::Download,
+        covers::{Download, Picture},
         i18n::{TextId, Texts},
         steam::{Failure, Request, Response, Transport},
     };
@@ -158,8 +158,8 @@ mod tests {
     }
 
     impl Download for NoSteam {
-        fn download(&self, path: &str) -> Option<Vec<u8>> {
-            panic!("nobody expected {path}");
+        fn download(&self, picture: &Picture) -> Option<Vec<u8>> {
+            panic!("nobody expected {picture:?}");
         }
     }
 

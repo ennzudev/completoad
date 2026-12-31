@@ -1751,7 +1751,7 @@ fn each_achievement_has_its_icon_its_rarity_and_whether_it_is_secret() {
         .iter()
         .map(|one| (one.icon.as_deref(), one.secret, one.rarity))
         .collect();
-    let path = |file| format!("steamcommunity/public/images/apps/10/{file}");
+    let path = |file| format!("images/apps/10/{file}");
     let expected: Vec<_> = expected
         .into_iter()
         .map(|(icon, secret, rarity)| (icon.map(path), secret, rarity))

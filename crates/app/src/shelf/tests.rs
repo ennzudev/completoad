@@ -3,7 +3,7 @@
 use std::{cell::RefCell, sync::Arc};
 
 use completoad_core::{
-    covers::Download,
+    covers::{Download, Picture},
     library::{Achievement, Details, Library, ListedGame, Progress, Timestamp},
 };
 use gpui::{
@@ -41,8 +41,8 @@ fn names(row: &Row) -> Vec<String> {
 struct NoServer;
 
 impl Download for NoServer {
-    fn download(&self, path: &str) -> Option<Vec<u8>> {
-        panic!("nobody expected {path}");
+    fn download(&self, picture: &Picture) -> Option<Vec<u8>> {
+        panic!("nobody expected {picture:?}");
     }
 }
 

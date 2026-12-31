@@ -27,9 +27,9 @@ pub struct FakeServer {
 }
 
 impl Download for FakeServer {
-    fn download(&self, path: &str) -> Option<Vec<u8>> {
-        self.asked.lock().unwrap().push(path.to_owned());
-        let broken = self.broken.lock().unwrap().get(path).cloned();
+    fn download(&self, picture: &Picture) -> Option<Vec<u8>> {
+        self.asked.lock().unwrap().push(picture.path.clone());
+        let broken = self.broken.lock().unwrap().get(&picture.path).cloned();
         broken.unwrap_or_else(|| Some(png(20, 30)))
     }
 }

@@ -486,9 +486,9 @@ fn image(assets: &Value, name: &str) -> Option<String> {
 
 /// The path of the icon of an achievement in the server of images, or `None` if it does not say it
 /// as this version understands.
-fn icon(game: &str, file: &Value) -> Option<String> {
+pub(crate) fn icon(game: &str, file: &Value) -> Option<String> {
     let file = file.as_str()?;
-    let path = format!("steamcommunity/public/images/apps/{game}/{file}");
+    let path = format!("images/apps/{game}/{file}");
     (!file.is_empty() && !file.contains('/') && is_safe(&path)).then_some(path)
 }
 

@@ -8,7 +8,7 @@ use std::{
 
 use crate::{library::Store, steam::Http};
 
-const STEAM_SERVER: &str = "https://shared.steamstatic.com/store_item_assets";
+const STEAM_SERVER: &str = "https://shared.steamstatic.com";
 
 /// The images of Steam take less than one.
 const LARGEST_IMAGE: u64 = 5 * 1024 * 1024;
@@ -23,7 +23,7 @@ pub struct Picture {
     pub store: Store,
     /// What the store calls the game.
     pub store_id: String,
-    /// Where it is in the server of the store.
+    /// Where it is in the server of the store, from the folder of its kind.
     pub path: String,
 }
 
@@ -53,6 +53,15 @@ impl Picture {
 
     fn file(&self) -> String {
         self.prefix() + &safe(&self.path)
+    }
+
+    /// Where it is, in full.
+    fn address(&self) -> String {
+        let folder = match self.kind {
+            Kind::Cover | Kind::LargeCover => "store_item_assets",
+            Kind::Icon => "community_assets",
+        };
+        format!("{STEAM_SERVER}/{folder}/{}", self.path)
     }
 }
 
@@ -85,13 +94,13 @@ pub struct Brought<T> {
 
 /// The server of the images. It has no way to receive the key of a person.
 pub trait Download: Send + Sync {
-    /// What is at a path of the server, or `None` if it did not arrive whole.
-    fn download(&self, path: &str) -> Option<Vec<u8>>;
+    /// What the server has for an image, or `None` if it did not arrive whole.
+    fn download(&self, picture: &Picture) -> Option<Vec<u8>>;
 }
 
 impl Download for Http {
-    fn download(&self, path: &str) -> Option<Vec<u8>> {
-        self.file(&format!("{STEAM_SERVER}/{path}"), LARGEST_IMAGE)
+    fn download(&self, picture: &Picture) -> Option<Vec<u8>> {
+        self.file(&picture.address(), LARGEST_IMAGE)
     }
 }
 
@@ -161,9 +170,7 @@ impl Covers {
         server: &dyn Download,
         open: impl Fn(&[u8]) -> Option<T>,
     ) -> Option<Brought<T>> {
-        let bytes = server
-            .download(&picture.path)
-            .filter(|image| is_whole(image))?;
+        let bytes = server.download(picture).filter(|image| is_whole(image))?;
         let image = open(&bytes)?;
         let saved = self.save(picture, &bytes);
         if saved.is_ok() {
@@ -238,8 +245,12 @@ fn is_whole(image: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Read;
+    use std::{
+        io::Read,
+        sync::{Arc, Mutex},
+    };
 
+    use serde_json::json;
     use ureq::{
         Body, SendBody,
         http::{Request as Sent, Response as Received},
@@ -247,12 +258,25 @@ mod tests {
     };
 
     use super::*;
-    use crate::steam::{Key, Request, Transport};
+    use crate::steam::{self, Key, Request, Transport};
 
     const KEY: &str = "0123456789abcdef0123456789abcdef";
     const PATH: &str = "steam/apps/10/library_600x900.jpg?t=1";
 
     type Answer = Result<Received<Body>, ureq::Error>;
+
+    fn picture(kind: Kind, path: &str) -> Picture {
+        Picture {
+            kind,
+            store: Store::Steam,
+            store_id: "10".to_owned(),
+            path: path.to_owned(),
+        }
+    }
+
+    fn cover() -> Picture {
+        picture(Kind::Cover, PATH)
+    }
 
     /// The real one, but something else answers it, so it does not reach the network.
     fn server(answer: impl Fn(&Sent<SendBody<'_>>) -> Answer + Send + Sync + 'static) -> Http {
@@ -288,7 +312,43 @@ mod tests {
             key: Some(&key),
         };
         server.send(&request).unwrap();
-        assert_eq!(server.download(PATH), Some(b"image".to_vec()));
+        assert_eq!(server.download(&cover()), Some(b"image".to_vec()));
+    }
+
+    #[test]
+    fn each_kind_of_image_is_asked_where_the_store_has_it() {
+        // What a sync saves for an achievement whose icon has this name.
+        let icon = steam::icon("10", &json!("0a1b.jpg")).unwrap();
+        // The libraries from before the icons have the paths of their covers saved like this one.
+        for (kind, path, address) in [
+            (
+                Kind::Cover,
+                PATH,
+                "https://shared.steamstatic.com/store_item_assets/steam/apps/10/library_600x900.jpg?t=1",
+            ),
+            (
+                Kind::LargeCover,
+                PATH,
+                "https://shared.steamstatic.com/store_item_assets/steam/apps/10/library_600x900.jpg?t=1",
+            ),
+            (
+                Kind::Icon,
+                &icon,
+                "https://shared.steamstatic.com/community_assets/images/apps/10/0a1b.jpg",
+            ),
+        ] {
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let seen = asked.clone();
+            let server = server(move |sent| {
+                seen.lock().unwrap().push(sent.uri().to_string());
+                ok(Body::builder().data("Not an image"))
+            });
+            let folder = tempfile::tempdir().unwrap();
+            let covers = Covers::open(folder.path());
+            let brought = covers.download(&picture(kind, path), &server, |_| Some(()));
+            assert!(brought.is_none(), "{kind:?}");
+            assert_eq!(*asked.lock().unwrap(), [address], "{kind:?}");
+        }
     }
 
     /// Breaks after the first bytes.
@@ -308,22 +368,22 @@ mod tests {
     fn only_a_whole_answer_is_a_cover() {
         let size = |size: u64| {
             server(move |_| ok(Body::builder().reader(io::repeat(0).take(size))))
-                .download(PATH)
+                .download(&cover())
                 .map(|image| image.len() as u64)
         };
         assert_eq!(size(LARGEST_IMAGE), Some(LARGEST_IMAGE));
         assert_eq!(size(LARGEST_IMAGE + 1), None, "it is too large");
 
         let cut = server(|_| ok(Body::builder().reader(Cut(false))));
-        assert_eq!(cut.download(PATH), None);
+        assert_eq!(cut.download(&cover()), None);
         for status in [301, 404, 500] {
             let other = server(move |_| {
                 let body = Body::builder().data("Something else");
                 Ok(Received::builder().status(status).body(body)?)
             });
-            assert_eq!(other.download(PATH), None, "{status}");
+            assert_eq!(other.download(&cover()), None, "{status}");
         }
         let offline = server(|_| Err(ureq::Error::HostNotFound));
-        assert_eq!(offline.download(PATH), None);
+        assert_eq!(offline.download(&cover()), None);
     }
 }
