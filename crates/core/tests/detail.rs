@@ -343,32 +343,6 @@ fn a_completed_game_says_when_and_how_many_came_out_later() {
 }
 
 #[test]
-fn a_new_game_that_arrived_incomplete_is_only_in_the_sync() {
-    let mut folder = Folder::new();
-    folder.start(&pond());
-    let read = |folder: &Folder| Detail::read(&folder.library, Store::Steam, "10").unwrap();
-    assert!(read(&folder).is_none(), "it has not arrived");
-
-    folder.library.leave_incomplete(Store::Steam, "10").unwrap();
-    let detail = folder.detail();
-    assert_eq!(detail.note, Some(Note::NotBroughtIn));
-    assert_eq!(detail.name, "Pond");
-    assert_eq!(detail.cover.as_deref(), Some("small.jpg"));
-    assert_eq!(detail.playtime_minutes, Some(252));
-    assert_eq!(detail.details, pond().details);
-    assert_eq!(detail.progress(), None);
-    assert_eq!((detail.needs_sync, detail.completed), (false, None));
-
-    // One that was already there keeps what it had.
-    folder.sync(&[pending("a")]);
-    folder.start(&pond());
-    folder.library.leave_incomplete(Store::Steam, "10").unwrap();
-    let detail = folder.detail();
-    assert_eq!(detail.note, Some(Note::NotUpdated));
-    assert_eq!(detail.progress(), Some((0, 1)));
-}
-
-#[test]
 fn the_hours_are_only_said_if_there_are_some() {
     let mut folder = Folder::new();
     folder.sync(&[]);
@@ -394,6 +368,54 @@ fn the_hours_are_only_said_if_there_are_some() {
         };
         assert_eq!(hours(Some(minutes)), Some(expected));
     }
+}
+
+#[test]
+fn a_new_game_is_there_until_the_sync_saves_it_or_forgets_it() {
+    let mut folder = Folder::new();
+    let note = |folder: &Folder| {
+        let detail = folder.detail();
+        assert_eq!(detail.name, "Pond");
+        assert_eq!(detail.cover.as_deref(), Some("small.jpg"));
+        assert_eq!(detail.playtime_minutes, pond().playtime_minutes);
+        assert_eq!(detail.details, pond().details);
+        assert_eq!((detail.progress(), detail.completed), (None, None));
+        assert!(!detail.needs_sync);
+        detail.note
+    };
+    folder.start(&pond());
+    assert_eq!(note(&folder), Some(Note::NotBroughtIn), "it waits");
+    folder.library.leave_incomplete(Store::Steam, "10").unwrap();
+    assert_eq!(note(&folder), Some(Note::NotBroughtIn));
+    folder.start(&pond());
+    assert_eq!(note(&folder), Some(Note::NotBroughtIn), "it waits again");
+
+    let read = |folder: &Folder| Detail::read(&folder.library, Store::Steam, "10").unwrap();
+    let program = ListedGame {
+        program: true,
+        ..pond()
+    };
+    folder
+        .library
+        .finish_game(Store::Steam, &program, &[], NOW)
+        .unwrap();
+    assert!(read(&folder).is_none(), "it does not enter the library");
+
+    folder.start(&pond());
+    let other = ListedGame {
+        store_id: "20".to_owned(),
+        ..pond()
+    };
+    folder.start(&other);
+    assert!(read(&folder).is_none(), "the store does not list it");
+
+    // One that is in the library has nothing to say while it waits.
+    folder.sync(&[pending("a")]);
+    folder.start(&pond());
+    assert_eq!(folder.detail().note, None);
+    folder.library.leave_incomplete(Store::Steam, "10").unwrap();
+    assert_eq!(folder.detail().note, Some(Note::NotUpdated));
+    assert_eq!(folder.detail().progress(), Some((0, 1)));
 }
 
 #[test]

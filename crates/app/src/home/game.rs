@@ -34,6 +34,8 @@ impl Home {
         });
         cx.subscribe_in(&detail, window, |home, _, asked, window, cx| match asked {
             Asked::Back => home.close_game(window, cx),
+            // What has the focus in the menu keeps it.
+            Asked::Leave => home.go_to(Screen::Shelf, window, cx),
             Asked::Sync => home.run(Action::Sync, window, cx),
         })
         .detach();
@@ -67,13 +69,15 @@ impl Home {
 
     /// The same, when a sync ends with a game.
     pub(super) fn game_finished(&self, progress: &Progress, cx: &mut Context<Self>) {
-        let (store, store_id) = match &progress.finished {
-            Some(Finished::Saved(game)) => (game.store, &game.store_id),
-            Some(Finished::Incomplete(game)) => (Store::Steam, &game.store_id),
-            Some(Finished::LeftOut) | None => return,
+        let id = match &progress.finished {
+            Some(Finished::Saved(game)) => Some((game.store, game.store_id.clone())),
+            Some(Finished::Incomplete(game)) => Some((Store::Steam, game.store_id.clone())),
+            // It does not say which one, and it can be the one that is open.
+            Some(Finished::LeftOut) => None,
+            None => return,
         };
         if let Screen::Game(detail) = &self.screen
-            && detail.read(cx).id() == (store, store_id.clone())
+            && id.is_none_or(|id| detail.read(cx).id() == id)
         {
             self.read_game_again(cx);
         }

@@ -405,6 +405,22 @@ impl Library {
         Ok(games.collect::<Result<_, _>>()?)
     }
 
+    /// A game that the sync has not finished with, and whether its achievements arrived incomplete.
+    pub fn game_in_sync(
+        &self,
+        store: Store,
+        store_id: &str,
+    ) -> Result<Option<(ListedGame, bool)>, Error> {
+        Ok(self
+            .connection
+            .query_one(
+                "SELECT * FROM sync_queue WHERE store = ?1 AND store_id = ?2",
+                (store, store_id),
+                |row| Ok((listed_game(row)?, row.get("incomplete")?)),
+            )
+            .optional()?)
+    }
+
     /// Saves a game of the sync with its achievements, and takes it off the ones left.
     ///
     /// `all` must be the complete list, as in [`Library::save_achievements`]. A program without

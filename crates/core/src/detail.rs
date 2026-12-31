@@ -91,14 +91,13 @@ impl fmt::Debug for Secret {
 }
 
 impl Detail {
-    /// One game, or `None` if there is nothing to show about it.
+    /// One game, or `None` if it is not in the library and no sync has it left.
     pub fn read(library: &Library, store: Store, store_id: &str) -> Result<Option<Self>, Error> {
-        let incomplete = library
-            .incomplete_games()?
-            .into_iter()
-            .find(|(from, game)| *from == store && game.store_id == store_id);
+        // This goes first. A sync can take a new game from here to the library at any time, and in
+        // the other order it would seem to be in neither.
+        let in_sync = library.game_in_sync(store, store_id)?;
         let Some(game) = library.game(store, store_id)? else {
-            return Ok(incomplete.map(|(store, game)| Self {
+            return Ok(in_sync.map(|(game, _)| Self {
                 store,
                 store_id: game.store_id,
                 name: game.name,
@@ -139,7 +138,7 @@ impl Detail {
                 is_approximate: medal.date_source == DateSource::App,
                 new: missing.len() as u32,
             }),
-            note: Note::about(&game, incomplete.is_some()),
+            note: Note::about(&game, in_sync.is_some_and(|(_, incomplete)| incomplete)),
             store: game.store,
             store_id: game.store_id,
             name: game.name,

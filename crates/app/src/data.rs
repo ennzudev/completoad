@@ -33,6 +33,15 @@ pub enum Problem {
     Unavailable,
 }
 
+impl Problem {
+    fn new(error: &(dyn Error + 'static)) -> Self {
+        match error.downcast_ref() {
+            Some(library::Error::TooNew) => Self::TooNew,
+            _ => Self::Unavailable,
+        }
+    }
+}
+
 /// What the window needs to work.
 pub struct Opened {
     pub library: Library,
@@ -78,10 +87,7 @@ pub fn credential(folder: Option<&Path>) -> String {
 pub fn open_library(folder: Option<&Path>) -> Result<Opened, Problem> {
     open(folder).map_err(|error| {
         eprintln!("Could not open the library: {error}");
-        match error.downcast_ref() {
-            Some(library::Error::TooNew) => Problem::TooNew,
-            _ => Problem::Unavailable,
-        }
+        Problem::new(&*error)
     })
 }
 
@@ -98,17 +104,22 @@ fn open(folder: Option<&Path>) -> Result<Opened, Box<dyn Error>> {
     })
 }
 
-/// Reads a game through another connection, for the same reason as below. It is `None` if it could
-/// not be read.
-pub fn read_detail(folder: Option<&Path>, store: Store, store_id: &str) -> Option<Detail> {
-    let read = || -> Result<Detail, Box<dyn Error>> {
+/// Reads a game through another connection, for the same reason as below. There is none if the
+/// library does not have it and no sync has it left.
+pub fn read_detail(
+    folder: Option<&Path>,
+    store: Store,
+    store_id: &str,
+) -> Result<Option<Detail>, Problem> {
+    let read = || -> Result<Option<Detail>, Box<dyn Error>> {
         let folder = folder.ok_or("there is no folder")?;
         let library = Library::open(&folder.join(LIBRARY_FILE))?;
-        Ok(Detail::read(&library, store, store_id)?.ok_or("it is not in the library")?)
+        Ok(Detail::read(&library, store, store_id)?)
     };
-    read()
-        .inspect_err(|error| eprintln!("Could not read a game: {error}"))
-        .ok()
+    read().map_err(|error| {
+        eprintln!("Could not read a game: {error}");
+        Problem::new(&*error)
+    })
 }
 
 /// Saves the colors of the app through another connection, because the library can be with a sync,

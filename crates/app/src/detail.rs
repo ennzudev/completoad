@@ -31,7 +31,7 @@ use gpui::{
 
 use crate::{
     covers::{CoverImages, Shown, Wanted},
-    data,
+    data::{self, Problem},
     rows::{self, Edges, Move},
     scrollbar::Grab,
 };
@@ -48,6 +48,8 @@ const AROUND_ICONS: Pixels = px(8.);
 /// Something that only the window can do.
 pub enum Asked {
     Back,
+    /// The same, because there is nothing to show about the game anymore.
+    Leave,
     Sync,
 }
 
@@ -202,7 +204,12 @@ impl DetailView {
         });
     }
 
-    fn has_read(&mut self, detail: Option<Detail>, cx: &mut Context<Self>) {
+    fn has_read(&mut self, read: Result<Option<Detail>, Problem>, cx: &mut Context<Self>) {
+        let detail = match read {
+            Ok(Some(detail)) => Some(detail),
+            Ok(None) => return cx.emit(Asked::Leave),
+            Err(_) => None,
+        };
         let top = self.list.logical_scroll_top();
         let held = self.held(top.item_ix);
         self.is_unreadable = detail.is_none();

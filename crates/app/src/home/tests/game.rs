@@ -367,6 +367,99 @@ fn a_game_changes_when_the_sync_ends_with_it(cx: &mut TestAppContext) {
     app.sees(&["Game 3", "0 of 7", "Missing 7, from most to least common"]);
 }
 
+#[gpui::test]
+fn a_new_game_waits_for_its_turn_in_the_sync(cx: &mut TestAppContext) {
+    let mut app = App::open(cx, Some(KEY), with_a_new_game);
+    app.click("cover-steam-4");
+    let waiting = ["Game 4", "2.5 h played", NOT_BROUGHT_IN, "Try again"];
+    app.sees(&waiting);
+    // The notice of the menu has one too.
+    assert_eq!(app.work("Try again"), [true, true]);
+
+    let mut library = app.start_sync();
+    library
+        .start_sync(Store::Steam, ACCOUNT, &with_playtime(4))
+        .unwrap();
+    app.receive(Event::Listed(Shelf::read(&library).unwrap()));
+    app.sees(&waiting);
+    app.does_not_see(&[NOT_OPENED]);
+    assert_eq!(app.work("Try again"), [false]);
+
+    let all = [achievement("0")];
+    let game = &with_playtime(4)[3];
+    library
+        .finish_game(Store::Steam, game, &all, Timestamp(1_700_000_000))
+        .unwrap();
+    let saved = library.game(Store::Steam, "4").unwrap().unwrap();
+    app.finished(Finished::Saved(saved));
+    app.sees(&["Game 4", "0 of 1", "Missing 1"]);
+}
+
+#[gpui::test]
+fn a_new_game_is_still_there_if_the_sync_stops_before_it(cx: &mut TestAppContext) {
+    let with_a_new_one = |library: &mut Library| {
+        library
+            .start_sync(Store::Steam, ACCOUNT, &listed(2))
+            .unwrap();
+        library.leave_incomplete(Store::Steam, "2").unwrap();
+    };
+    let mut app = App::open(cx, Some(KEY), with_a_new_one);
+    app.steam.fail("GetGameAchievements", Failure::Offline);
+    app.click("cover-steam-2");
+    app.click("detail-sync");
+    assert!(!app.steam.calls().is_empty());
+    app.sees(&["Pond Racer", "5 min played", NOT_BROUGHT_IN, "Try again"]);
+    app.does_not_see(&[NOT_OPENED]);
+    assert_eq!(app.work("Try again"), [true]);
+}
+
+#[gpui::test]
+fn a_game_that_is_nowhere_goes_back_to_the_shelf(cx: &mut TestAppContext) {
+    // It was a program without achievements, which does not enter the library.
+    let mut app = App::open(cx, Some(KEY), with_a_new_game);
+    app.click("cover-steam-4");
+    let mut library = app.start_sync();
+    let program = ListedGame {
+        program: true,
+        ..with_playtime(4).remove(3)
+    };
+    library
+        .finish_game(Store::Steam, &program, &[], Timestamp(1_700_000_000))
+        .unwrap();
+    app.finished(Finished::LeftOut);
+    assert_eq!(app.detail(), None);
+    app.does_not_see(&[NOT_OPENED, NOT_BROUGHT_IN]);
+    app.press("tab");
+    assert_eq!(app.focused().as_deref(), Some("Shelf"));
+
+    // Steam does not list it anymore.
+    let mut app = App::open(cx, Some(KEY), |library| {
+        library
+            .start_sync(Store::Steam, ACCOUNT, &listed(3))
+            .unwrap();
+        library.leave_incomplete(Store::Steam, "3").unwrap();
+    });
+    app.click("cover-steam-3");
+    app.sees(&["Game 3", NOT_BROUGHT_IN]);
+    app.click("detail-sync");
+    assert_eq!(app.detail(), None);
+    app.sees(&BOTH_GAMES);
+
+    // What has the focus in the menu keeps it.
+    let mut app = App::open(cx, Some(KEY), with_a_new_game);
+    app.click("cover-steam-4");
+    app.press("shift-tab");
+    let in_menu = app.focused();
+    assert_eq!(in_menu.as_deref(), Some("Settings"));
+    let mut library = app.start_sync();
+    library
+        .start_sync(Store::Steam, ACCOUNT, &listed(3))
+        .unwrap();
+    app.receive(Event::Listed(Shelf::read(&library).unwrap()));
+    assert_eq!(app.detail(), None);
+    assert_eq!(app.focused(), in_menu);
+}
+
 /// What had the focus went away, and the keyboard goes on from the button that goes back.
 #[track_caller]
 fn goes_on_from_back(app: &mut App, next: &str) {
