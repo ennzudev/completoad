@@ -1,20 +1,49 @@
-# Completoad
+<div align="center">
 
-[Español](README.es.md)
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="crates/app/assets/completoad-logo-dark.svg">
+    <img src="crates/app/assets/completoad-logo-light.svg" alt="Completoad" width="380">
+  </picture>
+</h1>
 
-A free, open source desktop app for people who finish their games: your library, your achievements and what is still missing, in one place.
+**See what is left in every game.**<br>
+A free, open source desktop app for people who finish their games.
 
-> **Status:** early development. There is nothing to download yet.
+[![CI](https://github.com/ennzudev/completoad/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ennzudev/completoad/actions/workflows/ci.yml)
 
-## What it will do
+English · [Español](README.es.md)
 
-- Bring in your games and achievements from Steam and Xbox. Each one is optional.
-- Let you add any other game by hand.
-- Keep the date and time of every achievement.
-- Keep the medal of a game you finished, even if new achievements are added later.
-- Store everything on your own computer. There are no accounts and no server.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/shelf-en-dark.webp">
+  <img src=".github/images/shelf-en-light.webp" alt="The shelf of Completoad: the games to finish first, each with its cover and how many achievements it has, and below them the games at 100%." width="900">
+</picture>
+
+<sub>The app as it is today. The games and their covers are made up for this picture.</sub>
+
+</div>
+
+> [!NOTE]
+> Completoad is in early development. There is nothing to download yet, but you can [build it from source](#build-from-source).
+
+## What it does today
+
+- **Brings in your Steam games**, with your hours and your achievements.
+- **Puts the closest ones first.** The shelf starts with the games that are missing the fewest achievements, and then shows the ones at 100%, the ones you have not started and the ones without achievements.
+- **Remembers when.** It keeps the date and time that Steam gives for each achievement.
+- **Speaks English and Spanish**, in light and in dark.
+
+## What comes next
+
+- A screen for each game, with all of its achievements.
+- Xbox games. Each store is optional.
+- Games from anywhere else, added by hand.
 
 Windows comes first.
+
+## Your data stays with you
+
+There are no accounts and no server. Your library is a file on your computer. Your Steam key is kept in the password store of your system and is only sent to Steam.
 
 ## Build from source
 
@@ -33,13 +62,17 @@ cargo run --release
 
 The first build takes a few minutes, because it also compiles GPUI.
 
+## Contribute
+
 To change something or add a language, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Credits
 
-Created by Ennzu.
+Created by [Ennzu](https://github.com/ennzudev).
 
 The letters are [Figtree](https://github.com/erikdkennedy/figtree), by The Figtree Project Authors, and [Fredoka](https://github.com/hafontia/Fredoka-One), by The Fredoka Project Authors. Both use the SIL Open Font License 1.1.
+
+Completoad is not made by Valve or affiliated with Steam.
 
 ## License
 

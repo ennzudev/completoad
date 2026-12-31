@@ -1,20 +1,49 @@
-# Completoad
+<div align="center">
 
-[English](README.md)
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="crates/app/assets/completoad-logo-dark.svg">
+    <img src="crates/app/assets/completoad-logo-light.svg" alt="Completoad" width="380">
+  </picture>
+</h1>
 
-Una app de escritorio gratuita y de código abierto para quienes terminan sus juegos: tu biblioteca, tus logros y lo que te falta, en un solo lugar.
+**Mira lo que te falta en cada juego.**<br>
+Una app de escritorio gratuita y de código abierto para quienes terminan sus juegos.
 
-> **Estado:** en desarrollo. Todavía no hay nada que descargar.
+[![CI](https://github.com/ennzudev/completoad/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ennzudev/completoad/actions/workflows/ci.yml)
 
-## Qué va a hacer
+[English](README.md) · Español
 
-- Traer tus juegos y logros de Steam y Xbox. Cada tienda es opcional.
-- Dejarte agregar a mano cualquier otro juego.
-- Guardar la fecha y la hora de cada logro.
-- Conservar la medalla de un juego que ya terminaste, aunque después le agreguen logros.
-- Guardar todo en tu computadora. No hay cuentas ni servidor.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/shelf-es-dark.webp">
+  <img src=".github/images/shelf-es-light.webp" alt="El Estante de Completoad: primero los juegos por cerrar, cada uno con su portada y cuántos logros lleva, y debajo los juegos al 100%." width="900">
+</picture>
+
+<sub>La app como está hoy. Los juegos y sus portadas son inventados para esta imagen.</sub>
+
+</div>
+
+> [!NOTE]
+> Completoad está en desarrollo. Todavía no hay nada que descargar, pero puedes [compilarla desde el código](#compilar-desde-el-código).
+
+## Qué hace hoy
+
+- **Trae tus juegos de Steam**, con tus horas y tus logros.
+- **Pone primero lo que casi terminas.** El Estante empieza con los juegos a los que les faltan menos logros, y sigue con los que están al 100%, los que no has empezado y los que no tienen logros.
+- **Recuerda cuándo.** Guarda la fecha y la hora que Steam da de cada logro.
+- **Habla español e inglés**, en claro y en oscuro.
+
+## Qué sigue
+
+- Una pantalla para cada juego, con todos sus logros.
+- Juegos de Xbox. Cada tienda es opcional.
+- Juegos de cualquier otro lado, agregados a mano.
 
 Primero sale para Windows.
+
+## Tus datos se quedan contigo
+
+No hay cuentas ni servidor. Tu biblioteca es un archivo en tu computadora. Tu clave de Steam se guarda en el almacén de contraseñas de tu sistema y solo se envía a Steam.
 
 ## Compilar desde el código
 
@@ -33,13 +62,17 @@ cargo run --release
 
 La primera compilación tarda unos minutos, porque también compila GPUI.
 
+## Contribuir
+
 Para cambiar algo o agregar un idioma, lee [CONTRIBUTING.md](CONTRIBUTING.md) (en inglés).
 
 ## Créditos
 
-Creado por Ennzu.
+Creado por [Ennzu](https://github.com/ennzudev).
 
 Las letras son [Figtree](https://github.com/erikdkennedy/figtree), de The Figtree Project Authors, y [Fredoka](https://github.com/hafontia/Fredoka-One), de The Fredoka Project Authors. Las dos usan la SIL Open Font License 1.1.
+
+Completoad no es de Valve ni está afiliada a Steam.
 
 ## Licencia
 
