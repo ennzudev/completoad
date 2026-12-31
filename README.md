@@ -30,12 +30,12 @@ English · [Español](README.es.md)
 
 - **Brings in your Steam games**, with your hours and your achievements.
 - **Puts the closest ones first.** The shelf starts with the games that are missing the fewest achievements, and then shows the ones at 100%, the ones you have not started and the ones without achievements.
+- **Shows what is missing.** Each game opens with the achievements that you do not have, from the most common to the rarest, and the ones that you do. A secret stays secret until you ask.
 - **Remembers when.** It keeps the date and time that Steam gives for each achievement.
 - **Speaks English and Spanish**, in light and in dark.
 
 ## What comes next
 
-- A screen for each game, with all of its achievements.
 - Xbox games. Each store is optional.
 - Games from anywhere else, added by hand.
 
