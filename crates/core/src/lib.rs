@@ -1,6 +1,7 @@
 //! What Completoad does without a window. This crate never depends on GPUI.
 
 pub mod covers;
+pub mod detail;
 pub mod i18n;
 pub mod library;
 pub mod shelf;
