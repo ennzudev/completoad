@@ -3,7 +3,12 @@
 #[cfg(test)]
 mod tests;
 
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    ops::Range,
+    rc::Rc,
+    sync::Arc,
+};
 
 use completoad_core::{
     covers::{Cover, Download},
@@ -14,8 +19,8 @@ use completoad_core::{
 };
 use gpui::{
     AnyElement, Context, Div, ElementId, FontWeight, ListAlignment, ListOffset, ListState,
-    ObjectFit, Pixels, Rgba, Role, SharedString, Window, div, img, list, prelude::*, px, relative,
-    rgb,
+    ObjectFit, Pixels, Rgba, Role, SharedString, Window, canvas, div, img, list, prelude::*, px,
+    relative, rgb,
 };
 
 use crate::{
@@ -43,6 +48,8 @@ pub struct ShelfView {
     rows: Vec<Row>,
     /// The width that the rows were made for.
     width: f32,
+    /// Whether the list has not been drawn with this width.
+    is_new_width: bool,
     list: ListState,
     held: Option<Held>,
     grab: Grab,
@@ -127,10 +134,14 @@ impl Grid {
         if self.big { 240. } else { 140. }
     }
 
-    /// About how tall a row is. It is taller if some name takes two lines.
-    fn height(&self) -> f32 {
-        let texts = if self.big { 65. } else { 26. };
-        self.cover * 1.5 + texts + self.below
+    /// About how tall a row is. The name with the most lines decides it.
+    fn height(&self, games: &[ShelfGame]) -> f32 {
+        let (letters, texts) = if self.big { (16., 45.) } else { (14., 8.) };
+        let longest = games.iter().map(|game| game.name.chars().count()).max();
+        // About how wide a letter is, with the space that is left at the end of each line.
+        let name = longest.unwrap_or_default() as f32 * letters * 0.6;
+        let lines = (name / self.cover).ceil().max(1.);
+        self.cover * 1.5 + texts + lines * letters * 1.3 + self.below
     }
 }
 
@@ -149,14 +160,14 @@ impl Row {
     fn height(&self, width: f32) -> f32 {
         match self {
             Self::Heading { .. } => 36.,
-            Self::Games { kind, last, .. } => {
+            Self::Games { kind, games, last } => {
                 let grid = Grid::new(*kind, width);
                 let more = if *last {
                     AFTER_SECTION - grid.below
                 } else {
                     0.
                 };
-                grid.height() + more
+                grid.height(games) + more
             }
         }
     }
@@ -204,6 +215,7 @@ impl ShelfView {
             shelf: Shelf::default(),
             rows: Vec::new(),
             width: 0.,
+            is_new_width: true,
             list: ListState::new(0, ListAlignment::Top, px(0.)),
             held: None,
             grab: Grab::default(),
@@ -253,6 +265,7 @@ impl ShelfView {
         };
         let same_columns = columns(self.width) == columns(width);
         self.width = width;
+        self.is_new_width = true;
         if !same_columns {
             self.arrange();
         }
@@ -276,15 +289,12 @@ impl ShelfView {
 
         let top = self.list.logical_scroll_top();
         let held = self.find_held(top, &rows);
-        if before + after == 0 {
-            // The bar needs to know how tall the rows are before they are drawn.
-            let height: f32 = rows.iter().map(|row| row.height(self.width)).sum();
-            let average = px(height / rows.len().max(1) as f32);
-            self.list.reset_with_uniform_height(rows.len(), average);
-        } else {
-            self.list.splice(old, new);
-        }
+        self.list.splice(old, new);
         self.rows = rows;
+        // With another width, all of them have to wait until the list is drawn.
+        if !self.is_new_width {
+            self.estimate(before..before + new);
+        }
         self.held = match held {
             Some((place, row)) => {
                 self.list.scroll_to(ListOffset {
@@ -301,6 +311,33 @@ impl ShelfView {
                 None
             }
         };
+    }
+
+    /// Tells the list about how tall some rows are. The bar needs it before they are drawn.
+    fn estimate(&self, rows: Range<usize>) {
+        let mut heights: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+        for row in rows {
+            let height = self.rows[row].height(self.width).round() as u32;
+            heights.entry(height).or_default().push(row);
+        }
+        for (height, rows) in heights {
+            // The list takes one height at a time, for the rows that it is given after it.
+            (self.list.clone()).with_uniform_item_height(px(height as f32));
+            for row in rows {
+                self.list.splice(row..row + 1, 1);
+            }
+        }
+    }
+
+    /// With another width, the list forgets how tall the rows are, and gives the same height to
+    /// all the ones that it does not draw.
+    fn estimate_again(&mut self) {
+        self.is_new_width = false;
+        let first = self.list.logical_scroll_top().item_ix;
+        let drawn = |row: &usize| self.list.bounds_for_item(*row).is_some();
+        let last = first + (first..self.rows.len()).take_while(drawn).count();
+        self.estimate(0..first);
+        self.estimate(last..self.rows.len());
     }
 
     /// What the person is looking at, and the row where it goes. It is `None` at the start, which
@@ -555,6 +592,11 @@ impl Render for ShelfView {
                 )
                 .size_full(),
             )
+            .when(self.is_new_width, |shelf| {
+                // After the list and before the bar.
+                let estimate = cx.processor(|shelf, _, _, _| shelf.estimate_again());
+                shelf.child(canvas(estimate, |_, _, _, _| {}).absolute())
+            })
             .child(scrollbar(&self.list, &self.grab, colors.line))
     }
 }

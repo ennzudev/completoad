@@ -78,7 +78,7 @@ pub fn scrollbar(list: &ListState, grab: &Grab, color: Rgba) -> impl IntoElement
 }
 
 #[derive(Clone, Copy)]
-struct Track {
+pub struct Track {
     bounds: Bounds<Pixels>,
     /// How much of the list does not fit.
     hidden: Pixels,
@@ -89,7 +89,7 @@ struct Track {
 
 impl Track {
     /// `None` if the whole list fits.
-    fn new(list: &ListState, bounds: Bounds<Pixels>) -> Option<Self> {
+    pub fn new(list: &ListState, bounds: Bounds<Pixels>) -> Option<Self> {
         let hidden = list.max_offset_for_scrollbar().y;
         if hidden <= px(0.) {
             return None;
@@ -109,7 +109,7 @@ impl Track {
         (self.bounds.size.height - self.length).max(px(1.))
     }
 
-    fn thumb(&self) -> Bounds<Pixels> {
+    pub fn thumb(&self) -> Bounds<Pixels> {
         let done = (self.scrolled / self.hidden).clamp(0., 1.);
         let left = self.bounds.right() - THUMB_WIDTH - px(3.);
         let top = self.bounds.top() + self.room() * done;

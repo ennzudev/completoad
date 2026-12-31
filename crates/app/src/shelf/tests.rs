@@ -8,6 +8,7 @@ use gpui::{
 use tempfile::TempDir;
 
 use super::*;
+use crate::scrollbar::Track;
 
 impl ShelfView {
     /// The names, in the order of the shelf.
@@ -285,6 +286,83 @@ fn the_bar_can_be_dragged(cx: &mut TestAppContext) {
     app.cx.simulate_mouse_move(bar(5.), None, none);
     app.cx.run_until_parked_with_frame();
     assert_eq!(app.first_row().0, seen, "nobody is dragging it now");
+}
+
+/// As many games of each kind as someone can have, with names that take one line or more.
+fn a_common_library(library: &mut Library) {
+    const NAMES: [&str; 8] = [
+        "Pond",
+        "Lily Racer",
+        "The Long Night of the Frogs",
+        "Swamp Tactics: Definitive Edition",
+        "Croak",
+        "Mudskipper Adventures 2",
+        "Reeds",
+        "Sir Toad and the Lake of Glass",
+    ];
+    let kinds = [(31, 3, 9), (11, 5, 5), (61, 0, 5), (4, 0, 0)];
+    let games = kinds
+        .into_iter()
+        .flat_map(|(count, unlocked, total)| std::iter::repeat_n((unlocked, total), count));
+    for (index, (unlocked, total)) in games.enumerate() {
+        let name = format!("{} {index}", NAMES[index % NAMES.len()]);
+        save(library, &name, unlocked, total);
+    }
+}
+
+impl App {
+    fn go_to(&mut self, row: usize) {
+        self.shelf.update(&mut self.cx, |shelf, cx| {
+            shelf.list.scroll_to(ListOffset {
+                item_ix: row,
+                offset_in_item: px(0.),
+            });
+            cx.notify();
+        });
+        self.cx.run_until_parked_with_frame();
+    }
+
+    /// Where the bar starts and how long it is, from the first row to the last one.
+    fn bars(&mut self) -> Vec<(f32, f32)> {
+        let last = self.rows().len() - 1;
+        let bar = |quarter| {
+            self.go_to(last * quarter / 4);
+            self.shelf.read_with(&self.cx, |shelf, _| {
+                let track = Track::new(&shelf.list, shelf.list.viewport_bounds());
+                let thumb = track.unwrap().thumb();
+                (thumb.top().into(), thumb.size.height.into())
+            })
+        };
+        (0..=4).map(bar).collect()
+    }
+
+    /// The bar is almost the same after the list draws every row and knows how tall they are.
+    #[track_caller]
+    fn check_bar(&mut self) {
+        let before = self.bars();
+        for row in 0..self.rows().len() {
+            self.go_to(row);
+        }
+        let after = self.bars();
+        for ((top, length), (real_top, real_length)) in before.iter().zip(&after) {
+            let is_close = (top - real_top).abs() < 6. && (length / real_length - 1.).abs() < 0.03;
+            assert!(is_close, "{before:?} {after:?}");
+        }
+    }
+}
+
+#[gpui::test]
+fn the_bar_is_right_before_all_the_rows_are_seen(cx: &mut TestAppContext) {
+    let mut app = App::new(cx, a_common_library);
+    app.check_bar();
+    // With the same columns and with others.
+    for (width, height) in [(1_000., 640.), (1_600., 1_000.), (960., 640.)] {
+        app.resize(width, height);
+        app.check_bar();
+    }
+    // The first section moves one place, and the list has not drawn it like that.
+    app.arrives("The Last Pond Before the Sea", 9, 10);
+    app.check_bar();
 }
 
 #[test]
