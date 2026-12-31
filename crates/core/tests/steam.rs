@@ -10,7 +10,8 @@ use std::{
 
 use completoad_core::{
     library::{
-        self, Achievement, DateSource, Game, Library, Medal, Progress as State, Store, Timestamp,
+        self, Achievement, DateSource, Details, Game, Library, Medal, Progress as State, Reviews,
+        Store, Timestamp,
     },
     steam::{
         self, Error, Failure, Finished, Key, Profile, Progress, Request, Response, Steam,
@@ -50,6 +51,8 @@ struct FakeGame {
     kind: Option<u8>,
     /// What the store says about its images, if it is asked.
     assets: Value,
+    /// The other parts of its page, each with its name. The store says the ones it is asked for.
+    page: Value,
     achievements: Vec<Unlock>,
 }
 
@@ -116,7 +119,7 @@ impl FakeSteam {
                 let texts = ["localized_name", "localized_desc"];
                 let ids = game.achievements.iter().map(|(id, ..)| id);
                 let all: Vec<_> = ids
-                    .map(|id| one(json!({"internal_name": id}), &texts))
+                    .map(|id| one(json!({"internal_name": id, "hidden": false}), &texts))
                     .collect();
                 let list = json!({"response": {"achievements": all}});
                 (game.id.to_string(), list)
@@ -190,7 +193,8 @@ impl FakeSteam {
             }
             "GetItems" => {
                 let input: Value = serde_json::from_str(&parameters["input_json"]).unwrap();
-                let with_assets = input["data_request"]["include_assets"] == json!(true);
+                let is_asked =
+                    |part: &str| input["data_request"][format!("include_{part}")] == json!(true);
                 let items: Vec<_> = input["ids"]
                     .as_array()
                     .unwrap()
@@ -203,8 +207,13 @@ impl FakeSteam {
                             return json!({"id": id, "success": 15});
                         };
                         let mut item = json!({"appid": id, "success": 1, "type": kind});
-                        if with_assets && !game.assets.is_null() {
+                        if is_asked("assets") && !game.assets.is_null() {
                             item["assets"] = game.assets.clone();
+                        }
+                        for (part, content) in game.page.as_object().into_iter().flatten() {
+                            if is_asked(part) {
+                                item[part] = content.clone();
+                            }
                         }
                         item
                     })
@@ -221,6 +230,8 @@ impl FakeSteam {
                     let id = one["internal_name"].as_str().unwrap().to_owned();
                     one["localized_name"] = json!(format!("{id} in {language}"));
                     one["localized_desc"] = json!(format!("How to get {id} in {language}"));
+                    one["hidden"] = json!(false);
+                    one["player_percent_unlocked"] = json!("50.0");
                 }
                 ok(json!({"response": {"achievements": all}}))
             }
@@ -273,6 +284,7 @@ fn game(id: u32, achievements: &[Unlock]) -> FakeGame {
         id,
         kind: Some(0),
         assets: Value::Null,
+        page: Value::Null,
         achievements: achievements.to_vec(),
     }
 }
@@ -283,6 +295,24 @@ fn assets(id: u32, cover: &str) -> Value {
         "asset_url_format": format!("steam/apps/{id}/${{FILENAME}}?t=1700000000"),
         "library_capsule": cover,
         "library_hero": "hero.jpg",
+    })
+}
+
+/// What the store says about a game besides its images.
+fn page(developers: &[&str]) -> Value {
+    let developers: Vec<_> = developers
+        .iter()
+        .map(|name| json!({"name": name}))
+        .collect();
+    json!({
+        "basic_info": {"short_description": "A pond.", "developers": developers},
+        "release": {"steam_release_date": 1_303_186_800},
+        "reviews": {
+            "summary_filtered": {
+                "review_count": 23_429, "percent_positive": 95, "review_score": 9,
+            },
+            "counts_all_purchases": true,
+        },
     })
 }
 
@@ -417,6 +447,9 @@ fn achievement(id: &str, progress: State) -> Achievement {
         store_id: id.to_owned(),
         name: format!("{id} in english"),
         description: Some(format!("How to get {id} in english")),
+        icon: None,
+        secret: Some(false),
+        rarity: Some(500),
         progress,
     }
 }
@@ -1508,6 +1541,226 @@ fn the_new_cover_of_a_saved_game_does_not_wait_for_its_achievements() {
     assert_eq!(sync(Some("old.jpg"), false), path("old.jpg"));
     assert_eq!(sync(None, false), path("old.jpg"));
     assert_eq!(sync(Some("new.jpg"), true), path("new.jpg"));
+}
+
+/// What the library has about the page of each game.
+fn details(folder: &Folder) -> Vec<Details> {
+    let games = folder.games().into_iter();
+    games.map(|game| game.details).collect()
+}
+
+/// What [`page`] says, with the large cover of [`large`].
+fn all_details() -> Details {
+    Details {
+        large_cover: Some("steam/apps/10/large_2x.jpg?t=1700000000".to_owned()),
+        developers: Some("Studio".to_owned()),
+        released_at: Some(Timestamp(1_303_186_800)),
+        reviews: Some(Reviews {
+            positive: 95,
+            count: 23_429,
+        }),
+    }
+}
+
+/// The images of a game that also has a large cover.
+fn large(file: &str) -> Value {
+    let mut assets = assets(10, "small.jpg");
+    assets["library_capsule_2x"] = json!(file);
+    assets
+}
+
+#[test]
+fn the_page_of_a_game_says_who_made_it_when_and_what_people_think() {
+    let folder = Folder::new();
+    let steam = FakeSteam::new([
+        FakeGame {
+            assets: large("large_2x.jpg"),
+            page: page(&["Studio"]),
+            ..game(10, &[])
+        },
+        FakeGame {
+            page: page(&["Orteil", "DashNet"]),
+            ..game(20, &[])
+        },
+    ]);
+    folder.sync(&steam).unwrap();
+    assert_eq!(steam.count("GetItems"), 1, "one call says it all");
+    let small = Some("steam/apps/10/small.jpg?t=1700000000".to_owned());
+    assert_eq!(covers(&folder), [small, None]);
+    assert_eq!(
+        details(&folder),
+        [
+            all_details(),
+            Details {
+                large_cover: None,
+                developers: Some("Orteil, DashNet".to_owned()),
+                ..all_details()
+            }
+        ]
+    );
+}
+
+#[test]
+fn something_missing_or_strange_in_a_page_does_not_take_the_rest_with_it() {
+    let studio = Details {
+        developers: None,
+        ..all_details()
+    };
+    let release = Details {
+        released_at: None,
+        ..all_details()
+    };
+    let reviews = Details {
+        reviews: None,
+        ..all_details()
+    };
+    let cover = Details {
+        large_cover: None,
+        ..all_details()
+    };
+    type Change = fn(&mut FakeGame);
+    let cases: Vec<(&str, Change, &Details)> = vec![
+        (
+            "no basic_info",
+            |game| game.page["basic_info"] = Value::Null,
+            &studio,
+        ),
+        (
+            "no developers",
+            |game| game.page["basic_info"]["developers"] = json!([]),
+            &studio,
+        ),
+        (
+            "a developer without a name",
+            |game| game.page["basic_info"]["developers"] = json!([{"name": ""}, {}, 7]),
+            &studio,
+        ),
+        (
+            "no release",
+            |game| game.page["release"] = Value::Null,
+            &release,
+        ),
+        (
+            "a date of 0",
+            |game| game.page["release"]["steam_release_date"] = json!(0),
+            &release,
+        ),
+        (
+            "a date as text",
+            |game| game.page["release"]["steam_release_date"] = json!("Soon"),
+            &release,
+        ),
+        (
+            "no reviews yet",
+            |game| game.page["reviews"]["summary_filtered"]["review_count"] = json!(0),
+            &reviews,
+        ),
+        (
+            "more than 100 %",
+            |game| game.page["reviews"]["summary_filtered"]["percent_positive"] = json!(101),
+            &reviews,
+        ),
+        (
+            "reviews with another form",
+            |game| game.page["reviews"] = json!([true]),
+            &reviews,
+        ),
+        (
+            "a folder above",
+            |game| game.assets = large("../large_2x.jpg"),
+            &cover,
+        ),
+        (
+            "no large cover",
+            |game| game.assets = assets(10, "small.jpg"),
+            &cover,
+        ),
+    ];
+    for (reason, change, expected) in cases {
+        let folder = Folder::new();
+        let mut changed = FakeGame {
+            assets: large("large_2x.jpg"),
+            page: page(&["Studio"]),
+            ..game(10, &[("a", true, LAST.0)])
+        };
+        change(&mut changed);
+        folder
+            .sync(&FakeSteam::new([changed]))
+            .unwrap_or_else(|error| panic!("{reason}: {error}"));
+        assert_eq!(details(&folder), std::slice::from_ref(expected), "{reason}");
+        assert_eq!(folder.left(), (0, 0), "{reason}");
+        assert!(covers(&folder)[0].is_some(), "{reason}");
+    }
+}
+
+#[test]
+fn each_achievement_has_its_icon_its_rarity_and_whether_it_is_secret() {
+    /// What Steam says about one achievement, and what stays in the library.
+    type Case = (Value, (Option<&'static str>, Option<bool>, Option<u16>));
+    let cases: Vec<Case> = vec![
+        (
+            json!({"hidden": false, "icon": "0a1b.jpg", "player_percent_unlocked": "73.9"}),
+            (Some("0a1b.jpg"), Some(false), Some(739)),
+        ),
+        (
+            json!({"hidden": true, "icon": "", "player_percent_unlocked": "0.0"}),
+            (None, Some(true), Some(0)),
+        ),
+        (
+            json!({"icon": "../a.jpg", "player_percent_unlocked": "abc"}),
+            (None, Some(true), None),
+        ),
+        (
+            json!({"hidden": "no", "icon": "a/b.jpg", "player_percent_unlocked": "120"}),
+            (None, Some(true), None),
+        ),
+        (json!({"icon": 7}), (None, Some(true), None)),
+        (
+            json!({"icon": "a..jpg", "player_percent_unlocked": 12.5}),
+            (None, Some(true), None),
+        ),
+        (
+            json!({"hidden": false, "player_percent_unlocked": "100"}),
+            (None, Some(false), Some(1000)),
+        ),
+        (
+            json!({"hidden": false, "player_percent_unlocked": "NaN"}),
+            (None, Some(false), None),
+        ),
+    ];
+    const IDS: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let (said, expected): (Vec<_>, Vec<_>) = cases.into_iter().unzip();
+    let list: Vec<_> = said
+        .into_iter()
+        .zip(IDS)
+        .map(|(mut one, id)| {
+            one["internal_name"] = json!(id);
+            one
+        })
+        .collect();
+    let mut steam = FakeSteam::new([game(10, &IDS.map(|id| (id, false, 0)))]);
+    steam.instead = Some(Box::new(move |call, _, _| {
+        let body = json!({"response": {"achievements": list}});
+        (call == "GetGameAchievements").then(|| Ok(ok(body)))
+    }));
+
+    let folder = Folder::new();
+    folder.sync(&steam).unwrap();
+    let achievements = folder.contents().remove(0).1;
+    let saved: Vec<_> = achievements
+        .iter()
+        .map(|one| (one.icon.as_deref(), one.secret, one.rarity))
+        .collect();
+    let path = |file| format!("steamcommunity/public/images/apps/10/{file}");
+    let expected: Vec<_> = expected
+        .into_iter()
+        .map(|(icon, secret, rarity)| (icon.map(path), secret, rarity))
+        .collect();
+    let expected: Vec<_> = expected
+        .iter()
+        .map(|(icon, secret, rarity)| (icon.as_deref(), *secret, *rarity))
+        .collect();
+    assert_eq!(saved, expected);
 }
 
 #[test]

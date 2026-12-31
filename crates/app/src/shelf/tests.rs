@@ -1,6 +1,6 @@
 //! How the games are arranged, and what stays in its place when they change.
 
-use completoad_core::library::{Achievement, Library, ListedGame, Progress, Timestamp};
+use completoad_core::library::{Achievement, Details, Library, ListedGame, Progress, Timestamp};
 use gpui::{
     Entity, Modifiers, MouseButton, Point, ScrollDelta, ScrollEvent, TestAppContext,
     VisualTestContext, point, size,
@@ -123,6 +123,9 @@ fn save(library: &mut Library, name: &str, unlocked: u32, total: u32) {
             store_id: index.to_string(),
             name: String::new(),
             description: None,
+            icon: None,
+            secret: None,
+            rarity: None,
             progress: if index < unlocked {
                 Progress::Unlocked { at: None }
             } else {
@@ -171,6 +174,7 @@ fn a_screen_reader_says_each_game_at_once(cx: &mut TestAppContext) {
             cover: None,
             playtime_minutes: Some(minutes),
             program: false,
+            details: Details::default(),
         };
         for name in ["Gone", "Late", "Pond"] {
             save(library, name, 3, 4);

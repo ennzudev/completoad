@@ -20,7 +20,9 @@ use serde::{
 };
 use serde_json::{Value, json};
 
-use crate::library::{self, Achievement, Library, ListedGame, Progress as State, Store, Timestamp};
+use crate::library::{
+    self, Achievement, Details, Library, ListedGame, Progress as State, Reviews, Store, Timestamp,
+};
 
 pub use identity::{Key, Profile};
 pub use language::{STEAM_LANGUAGES, steam_language};
@@ -239,13 +241,14 @@ impl<'a> Steam<'a> {
                 cover: page.cover,
                 playtime_minutes: game.playtime_forever,
                 program: page.program,
+                details: page.details,
             }
         });
         Ok(games.collect())
     }
 
     /// What the store page of each game says. One that Steam no longer sells, or hides, does not say
-    /// anything, and counts as a game without a cover.
+    /// anything, and counts as a game about which nothing is known.
     fn pages(&self, ids: &[u32]) -> Result<HashMap<u32, Page>, Error> {
         #[derive(Deserialize)]
         struct Items {
@@ -255,9 +258,15 @@ impl<'a> Steam<'a> {
         struct Item {
             appid: Option<u32>,
             r#type: Option<u32>,
-            /// The images are not worth stopping the sync, so anything fits here.
+            // None of the rest is worth stopping the sync, so anything fits here.
             #[serde(default)]
             assets: Value,
+            #[serde(default)]
+            basic_info: Value,
+            #[serde(default)]
+            release: Value,
+            #[serde(default)]
+            reviews: Value,
         }
 
         let call = Call::public("IStoreBrowseService/GetItems/v1");
@@ -267,14 +276,25 @@ impl<'a> Steam<'a> {
             let input = json!({
                 "ids": ids,
                 "context": { "language": self.language, "country_code": "US" },
-                "data_request": { "include_assets": true },
+                "data_request": {
+                    "include_assets": true,
+                    "include_basic_info": true,
+                    "include_release": true,
+                    "include_reviews": true,
+                },
             });
             let response = self.send(call, vec![("input_json", input.to_string())])?;
             let Envelope::<Items> { response: items } = call.read(&response)?;
             pages.extend(items.store_items.into_iter().filter_map(|item| {
                 let page = Page {
                     program: item.r#type == Some(PROGRAM),
-                    cover: cover(&item.assets),
+                    cover: image(&item.assets, "library_capsule"),
+                    details: Details {
+                        large_cover: image(&item.assets, "library_capsule_2x"),
+                        developers: developers(&item.basic_info),
+                        released_at: released_at(&item.release),
+                        reviews: reviews(&item.reviews),
+                    },
                 };
                 Some((item.appid?, page))
             }));
@@ -298,6 +318,13 @@ impl<'a> Steam<'a> {
             internal_name: String,
             localized_name: Option<String>,
             localized_desc: Option<String>,
+            // A game does not stay incomplete because of these, so anything fits here.
+            #[serde(default)]
+            icon: Value,
+            #[serde(default)]
+            hidden: Value,
+            #[serde(default)]
+            player_percent_unlocked: Value,
         }
         #[derive(Deserialize)]
         struct Totals {
@@ -395,6 +422,10 @@ impl<'a> Steam<'a> {
                 progress: unlocks.remove(&listed.internal_name)?,
                 name: listed.localized_name.unwrap_or_default(),
                 description: listed.localized_desc.filter(|text| !text.is_empty()),
+                icon: icon(game, &listed.icon),
+                // If Steam does not say it, nobody finds out a secret by accident.
+                secret: Some(listed.hidden.as_bool().unwrap_or(true)),
+                rarity: rarity(&listed.player_percent_unlocked),
                 store_id: listed.internal_name,
             })
         });
@@ -441,22 +472,65 @@ impl<'a> Steam<'a> {
 struct Page {
     program: bool,
     cover: Option<String>,
+    details: Details,
 }
 
-/// The path of a cover in the server of images, or `None` if it does not say it as this version
-/// understands.
-fn cover(assets: &Value) -> Option<String> {
+/// The path of an image of a game in the server of images, or `None` if it does not say it as this
+/// version understands.
+fn image(assets: &Value, name: &str) -> Option<String> {
     let text = |name| assets.get(name).and_then(Value::as_str);
-    let (format, file) = (text("asset_url_format")?, text("library_capsule")?);
+    let (format, file) = (text("asset_url_format")?, text(name)?);
     let path = format.replace("${FILENAME}", file);
-    // The path goes in an address and names a file, so it only has what the ones of Steam have.
+    (!file.is_empty() && path != format && is_safe(&path)).then_some(path)
+}
+
+/// The path of the icon of an achievement in the server of images, or `None` if it does not say it
+/// as this version understands.
+fn icon(game: &str, file: &Value) -> Option<String> {
+    let file = file.as_str()?;
+    let path = format!("steamcommunity/public/images/apps/{game}/{file}");
+    (!file.is_empty() && !file.contains('/') && is_safe(&path)).then_some(path)
+}
+
+/// A path goes in an address and names a file, so it only has what the ones of Steam have.
+fn is_safe(path: &str) -> bool {
     let is_safe = |byte: u8| byte.is_ascii_alphanumeric() || b"/_-.?=&".contains(&byte);
-    let is_good = !file.is_empty()
-        && path != format
-        && path.bytes().all(is_safe)
-        && !path.contains("..")
-        && !path.starts_with('/');
-    is_good.then_some(path)
+    path.bytes().all(is_safe) && !path.contains("..") && !path.starts_with('/')
+}
+
+/// The names of who made a game, separated by commas.
+fn developers(basic_info: &Value) -> Option<String> {
+    let names: Vec<_> = basic_info["developers"]
+        .as_array()?
+        .iter()
+        .filter_map(|developer| developer["name"].as_str())
+        .filter(|name| !name.is_empty())
+        .collect();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
+/// Steam writes 0 when it does not know the date.
+fn released_at(release: &Value) -> Option<Timestamp> {
+    let at = release["steam_release_date"].as_i64();
+    at.filter(|at| *at > 0).map(Timestamp)
+}
+
+fn reviews(reviews: &Value) -> Option<Reviews> {
+    let summary = &reviews["summary_filtered"];
+    let number = |name: &str| u32::try_from(summary[name].as_u64()?).ok();
+    let positive = number("percent_positive").filter(|positive| *positive <= 100)?;
+    Some(Reviews {
+        positive: positive as u8,
+        count: number("review_count").filter(|count| *count > 0)?,
+    })
+}
+
+/// How many players have an achievement, in tenths of a percent. Steam writes it as text: `73.9`.
+fn rarity(percent: &Value) -> Option<u16> {
+    let percent: f64 = percent.as_str()?.parse().ok()?;
+    (0.0..=100.0)
+        .contains(&percent)
+        .then(|| (percent * 10.0).round() as u16)
 }
 
 /// What most answers of Steam are inside of.

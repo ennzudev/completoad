@@ -9,7 +9,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 use completoad_core::{
     covers::Covers,
-    library::{ListedGame, Store},
+    library::{Details, ListedGame, Store},
     steam::{Failure, Key, Request, Response},
 };
 use futures::FutureExt;
@@ -331,6 +331,7 @@ fn listed(count: u32) -> Vec<ListedGame> {
             cover: None,
             playtime_minutes: None,
             program: false,
+            details: Details::default(),
         })
         .collect()
 }

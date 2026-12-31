@@ -13,6 +13,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_library.sql"),
     include_str!("../migrations/0002_steam.sql"),
     include_str!("../migrations/0003_shelf.sql"),
+    include_str!("../migrations/0004_detail.sql"),
 ];
 
 /// The `application_id` of a library, which tells it apart from the database of another program.
@@ -105,6 +106,27 @@ pub struct Game {
     pub achievements: u32,
     /// How many of them are unlocked.
     pub unlocked: u32,
+    pub details: Details,
+}
+
+/// What the page of a game in its store says. Each thing is `None` when the store does not say it,
+/// and then the library keeps the one it had.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Details {
+    /// Where its large cover is in the store.
+    pub large_cover: Option<String>,
+    /// Who made it. If there are several, they are separated by commas.
+    pub developers: Option<String>,
+    pub released_at: Option<Timestamp>,
+    pub reviews: Option<Reviews>,
+}
+
+/// What the people who play a game say about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reviews {
+    /// How many of every 100 are positive.
+    pub positive: u8,
+    pub count: u32,
 }
 
 /// What a game gets when it is completed. It is never lost, even if the game adds achievements.
@@ -137,6 +159,14 @@ pub struct Achievement {
     pub name: String,
     /// `None` when the store does not say. The library keeps the one it had.
     pub description: Option<String>,
+    /// Where its icon is in the store. `None` when the store does not say. The library keeps the
+    /// one it had.
+    pub icon: Option<String>,
+    /// Whether its description is a secret until it is unlocked. `None` until a sync says it.
+    pub secret: Option<bool>,
+    /// How many players have it, from 0 to 1000: in tenths of a percent. `None` when the store does
+    /// not say. The library keeps the one it had.
+    pub rarity: Option<u16>,
     pub progress: Progress,
 }
 
@@ -162,6 +192,7 @@ pub struct ListedGame {
     pub playtime_minutes: Option<u32>,
     /// Whether it is a program and not a game. It only enters the library if it has achievements.
     pub program: bool,
+    pub details: Details,
 }
 
 /// What the library knows about the sync of a store.
@@ -260,9 +291,9 @@ impl Library {
     /// An achievement that is not in the list was removed by the store, and only counts if it was
     /// unlocked. It counts again if it comes back.
     ///
-    /// What was known is never lost: an unlocked achievement does not go back to pending, and a
-    /// date, a name or a description is not forgotten. If the game has achievements, an empty list
-    /// is an error.
+    /// What was known is never lost: an unlocked achievement does not go back to pending, and what
+    /// the store said about it once, such as its date or its description, is not forgotten. If the
+    /// game has achievements, an empty list is an error.
     pub fn save_achievements(
         &mut self,
         game: GameId,
@@ -293,14 +324,16 @@ impl Library {
         }
         transaction.execute("DELETE FROM sync_queue WHERE store = ?1", [store])?;
         for game in listed {
+            let details = &game.details;
             transaction.execute(
                 // The name is shown while the game arrives, so it is never empty here.
-                "INSERT INTO sync_queue (store, store_id, name, cover, playtime_minutes, program)
+                "INSERT INTO sync_queue (store, store_id, name, cover, playtime_minutes, program,
+                     large_cover, developers, released_at, positive_reviews, reviews)
                  VALUES (?1, ?2, coalesce(
                      nullif(?3, ''),
                      (SELECT name FROM games WHERE store = ?1 AND store_id = ?2),
                      ?2
-                 ), ?4, ?5, ?6)",
+                 ), ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 (
                     store,
                     &game.store_id,
@@ -308,6 +341,11 @@ impl Library {
                     &game.cover,
                     game.playtime_minutes,
                     game.program,
+                    &details.large_cover,
+                    &details.developers,
+                    details.released_at.map(|at| at.0),
+                    details.reviews.map(|reviews| reviews.positive),
+                    details.reviews.map(|reviews| reviews.count),
                 ),
             )?;
         }
@@ -321,12 +359,22 @@ impl Library {
             "UPDATE games SET in_library = EXISTS (
                  SELECT 1 FROM sync_queue
                  WHERE sync_queue.store = games.store AND sync_queue.store_id = games.store_id
-             ),
-             cover = coalesce((
-                 SELECT cover FROM sync_queue
-                 WHERE sync_queue.store = games.store AND sync_queue.store_id = games.store_id
-             ), cover)
+             )
              WHERE store = ?1",
+            [store],
+        )?;
+        // What their pages say does not wait for their achievements.
+        transaction.execute(
+            "UPDATE games SET
+                 cover = coalesce(listed.cover, games.cover),
+                 large_cover = coalesce(listed.large_cover, games.large_cover),
+                 developers = coalesce(listed.developers, games.developers),
+                 released_at = coalesce(listed.released_at, games.released_at),
+                 positive_reviews = coalesce(listed.positive_reviews, games.positive_reviews),
+                 reviews = coalesce(listed.reviews, games.reviews)
+             FROM sync_queue AS listed
+             WHERE games.store = ?1
+                 AND listed.store = games.store AND listed.store_id = games.store_id",
             [store],
         )?;
         transaction.commit()?;
@@ -339,7 +387,7 @@ impl Library {
         Ok(self
             .connection
             .query_one(
-                "SELECT store_id, name, cover, playtime_minutes, program FROM sync_queue
+                "SELECT * FROM sync_queue
                  WHERE store = ?1 AND NOT incomplete ORDER BY id LIMIT 1",
                 [store],
                 listed_game,
@@ -350,10 +398,9 @@ impl Library {
     /// The games that stayed as they were because their achievements arrived incomplete. One that
     /// is new is only here.
     pub fn incomplete_games(&self) -> Result<Vec<(Store, ListedGame)>, Error> {
-        let mut statement = self.connection.prepare(
-            "SELECT store, store_id, name, cover, playtime_minutes, program FROM sync_queue
-             WHERE incomplete ORDER BY id",
-        )?;
+        let mut statement = self
+            .connection
+            .prepare("SELECT * FROM sync_queue WHERE incomplete ORDER BY id")?;
         let games = statement.query_map([], |row| Ok((row.get("store")?, listed_game(row)?)))?;
         Ok(games.collect::<Result<_, _>>()?)
     }
@@ -372,11 +419,26 @@ impl Library {
         let transaction = self.connection.transaction()?;
         if !all.is_empty() || !game.program || has_game(&transaction, store, &game.store_id)? {
             let id = save_game(&transaction, store, &game.store_id, &game.name)?;
+            let details = &game.details;
             transaction.execute(
                 "UPDATE games SET playtime_minutes = coalesce(?2, playtime_minutes),
-                     cover = coalesce(?3, cover)
+                     cover = coalesce(?3, cover),
+                     large_cover = coalesce(?4, large_cover),
+                     developers = coalesce(?5, developers),
+                     released_at = coalesce(?6, released_at),
+                     positive_reviews = coalesce(?7, positive_reviews),
+                     reviews = coalesce(?8, reviews)
                  WHERE id = ?1",
-                (id.0, game.playtime_minutes, &game.cover),
+                (
+                    id.0,
+                    game.playtime_minutes,
+                    &game.cover,
+                    &details.large_cover,
+                    &details.developers,
+                    details.released_at.map(|at| at.0),
+                    details.reviews.map(|reviews| reviews.positive),
+                    details.reviews.map(|reviews| reviews.count),
+                ),
             )?;
             save_achievements(&transaction, id, all, now)?;
         }
@@ -583,9 +645,7 @@ fn games(
 ) -> rusqlite::Result<Vec<Game>> {
     connection
         .prepare(&format!(
-            "SELECT games.id, games.store, games.store_id, games.name, games.cover,
-                 games.playtime_minutes, games.in_library,
-                 medals.awarded_at, medals.date_source,
+            "SELECT games.*, medals.awarded_at, medals.date_source,
                  count(achievements.id) AS achievements,
                  count(achievements.id) FILTER (WHERE achievements.unlocked) AS unlocked
              FROM games
@@ -614,9 +674,24 @@ fn games(
                 },
                 achievements: row.get("achievements")?,
                 unlocked: row.get("unlocked")?,
+                details: details(row)?,
             })
         })?
         .collect()
+}
+
+/// What the page of a game says, from a row of `games` or of `sync_queue`.
+fn details(row: &Row<'_>) -> rusqlite::Result<Details> {
+    let positive: Option<u8> = row.get("positive_reviews")?;
+    let count: Option<u32> = row.get("reviews")?;
+    Ok(Details {
+        large_cover: row.get("large_cover")?,
+        developers: row.get("developers")?,
+        released_at: row.get::<_, Option<_>>("released_at")?.map(Timestamp),
+        reviews: positive
+            .zip(count)
+            .map(|(positive, count)| Reviews { positive, count }),
+    })
 }
 
 fn listed_game(row: &Row<'_>) -> rusqlite::Result<ListedGame> {
@@ -626,6 +701,7 @@ fn listed_game(row: &Row<'_>) -> rusqlite::Result<ListedGame> {
         cover: row.get("cover")?,
         playtime_minutes: row.get("playtime_minutes")?,
         program: row.get("program")?,
+        details: details(row)?,
     })
 }
 
@@ -676,11 +752,15 @@ fn save_achievements(
             Progress::Unlocked { at } => (true, at),
         };
         transaction.execute(
-            "INSERT INTO achievements (game_id, store_id, name, description, unlocked, unlocked_at)
-             VALUES (?1, ?2, coalesce(nullif(?3, ''), ?2), ?4, ?5, ?6)
+            "INSERT INTO achievements (game_id, store_id, name, description, unlocked, unlocked_at,
+                 icon, secret, rarity)
+             VALUES (?1, ?2, coalesce(nullif(?3, ''), ?2), ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT (game_id, store_id) DO UPDATE SET
                  name = coalesce(nullif(?3, ''), name),
                  description = coalesce(excluded.description, description),
+                 icon = coalesce(excluded.icon, icon),
+                 secret = coalesce(excluded.secret, secret),
+                 rarity = coalesce(excluded.rarity, rarity),
                  unlocked = max(unlocked, excluded.unlocked),
                  unlocked_at = coalesce(excluded.unlocked_at, unlocked_at),
                  removed = 0",
@@ -691,6 +771,9 @@ fn save_achievements(
                 &achievement.description,
                 unlocked,
                 at.map(|at| at.0),
+                &achievement.icon,
+                achievement.secret,
+                achievement.rarity,
             ),
         )?;
     }
@@ -704,7 +787,8 @@ fn save_achievements(
 fn achievements(connection: &Connection, game: GameId) -> rusqlite::Result<Vec<Achievement>> {
     connection
         .prepare(
-            "SELECT store_id, name, description, unlocked, unlocked_at FROM achievements
+            "SELECT store_id, name, description, icon, secret, rarity, unlocked, unlocked_at
+             FROM achievements
              WHERE game_id = ?1 AND (unlocked OR NOT removed) ORDER BY id",
         )?
         .query_map([game.0], |row| {
@@ -712,6 +796,9 @@ fn achievements(connection: &Connection, game: GameId) -> rusqlite::Result<Vec<A
                 store_id: row.get("store_id")?,
                 name: row.get("name")?,
                 description: row.get("description")?,
+                icon: row.get("icon")?,
+                secret: row.get("secret")?,
+                rarity: row.get("rarity")?,
                 progress: if row.get("unlocked")? {
                     Progress::Unlocked {
                         at: row.get::<_, Option<_>>("unlocked_at")?.map(Timestamp),

@@ -4,7 +4,7 @@ use std::{path::Path, rc::Rc, sync::Mutex};
 
 use completoad_core::{
     i18n::Texts,
-    library::{Library, ListedGame, Store},
+    library::{Details, Library, ListedGame, Store},
     shelf::Shelf,
 };
 use gpui::{Entity, Render, TestAppContext, VisualTestContext, WindowAppearance, px, size};
@@ -86,6 +86,7 @@ fn shelf_with(folder: &Path, games: usize) -> Shelf {
             cover: Some(path(game)),
             playtime_minutes: Some(0),
             program: false,
+            details: Details::default(),
         })
         .collect();
     library.start_sync(Store::Steam, "1", &listed).unwrap();
@@ -279,6 +280,7 @@ fn the_one_before_is_seen_until_the_new_one_arrives(cx: &mut TestAppContext) {
         cover: Some(new.path.clone()),
         playtime_minutes: Some(0),
         program: false,
+        details: Details::default(),
     };
     library.start_sync(Store::Steam, "1", &[game]).unwrap();
     library.leave_incomplete(Store::Steam, "0").unwrap();
