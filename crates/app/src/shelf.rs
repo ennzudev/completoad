@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::{collections::HashMap, rc::Rc};
+use std::{collections::HashMap, mem, rc::Rc};
 
 use completoad_core::{
     covers::{Kind, Picture},
@@ -230,7 +230,7 @@ impl ShelfView {
     pub fn set(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
         self.shelf = shelf;
         self.arrange();
-        self.add_handles(cx);
+        self.make_handles(cx);
         cx.notify();
     }
 
@@ -238,7 +238,7 @@ impl ShelfView {
     pub fn update(&mut self, finished: Finished, cx: &mut Context<Self>) {
         self.shelf.update(finished);
         self.arrange();
-        self.add_handles(cx);
+        self.make_handles(cx);
         cx.notify();
     }
 
@@ -247,13 +247,16 @@ impl ShelfView {
         rows.flat_map(|(row, games)| games.games().iter().map(move |game| (row, game)))
     }
 
-    /// The games that already had a handle keep it, and the focus with it.
-    fn add_handles(&mut self, cx: &mut Context<Self>) {
-        let games: Vec<_> = self.all().map(|(_, game)| id_of(game)).collect();
-        for game in games {
-            let handle = || cx.focus_handle().tab_stop(true);
-            self.handles.entry(game).or_insert_with(handle);
-        }
+    /// Gives a handle to each game. The ones that already had one keep it, and the focus with it.
+    fn make_handles(&mut self, cx: &mut Context<Self>) {
+        let mut before = mem::take(&mut self.handles);
+        let handles = self.all().map(|(_, game)| {
+            let id = id_of(game);
+            let handle = before.remove(&id);
+            let handle = handle.unwrap_or_else(|| cx.focus_handle().tab_stop(true));
+            (id, handle)
+        });
+        self.handles = handles.collect();
     }
 
     /// The game that has the focus, and its place among all of them.
@@ -263,7 +266,7 @@ impl ShelfView {
         games.into_iter().find(|(_, game)| is(game, id))
     }
 
-    /// Gives the focus to a game without moving the shelf.
+    /// Gives the focus to a game without moving the shelf. It does nothing if the game is not here.
     pub fn focus(
         &mut self,
         store: Store,

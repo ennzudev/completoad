@@ -62,7 +62,7 @@ impl Home {
         self.incomplete_hidden = false;
         self.images.update(cx, CoverImages::try_again);
         // The button that started it is not there anymore.
-        window.focus(&self.focus_handle, cx);
+        self.recover_focus(window, cx);
         cx.notify();
 
         let connection = self.connection.clone();

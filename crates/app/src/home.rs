@@ -220,6 +220,11 @@ impl Home {
         .detach();
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        // It is called while the window is drawn, which cannot ask to be drawn again until it ends.
+        cx.on_focus_lost(window, |_, window, cx| {
+            cx.defer_in(window, Self::recover_focus);
+        })
+        .detach();
 
         let key_field = cx.new(|cx| TextField::secret(texts.get(TextId::ConnectKey), cx));
         let profile_field = cx.new(|cx| TextField::new(texts.get(TextId::ConnectProfile), cx));
@@ -332,6 +337,14 @@ impl Home {
         cx.notify();
     }
 
+    /// What had the focus is not there anymore, and the keyboard does nothing until something has it.
+    fn recover_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.screen {
+            Screen::Game(detail) => detail.update(cx, |detail, cx| detail.focus(window, cx)),
+            _ => window.focus(&self.focus_handle, cx),
+        }
+    }
+
     /// A field that changes is no longer the one that had a problem.
     fn forget_problems(&mut self, field: &Entity<TextField>, cx: &mut Context<Self>) {
         if *field == self.new_key_field {
@@ -420,7 +433,7 @@ impl Home {
             Action::Sync | Action::Continue => self.sync(action, window, cx),
             Action::Hide => {
                 self.incomplete_hidden = true;
-                window.focus(&self.focus_handle, cx);
+                self.recover_focus(window, cx);
                 cx.notify();
             }
             Action::OpenAgain => self.open_again(window, cx),

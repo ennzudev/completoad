@@ -2,6 +2,7 @@
 
 use completoad_core::{
     library::{self, Achievement, Timestamp},
+    shelf::Shelf,
     steam::{Finished, Progress},
 };
 
@@ -17,6 +18,13 @@ fn achievement(id: &str) -> Achievement {
         secret: Some(true),
         rarity: None,
         progress: library::Progress::Pending,
+    }
+}
+
+fn unlocked(id: &str) -> Achievement {
+    Achievement {
+        progress: library::Progress::Unlocked { at: None },
+        ..achievement(id)
     }
 }
 
@@ -36,7 +44,89 @@ fn games(count: u32) -> impl FnOnce(&mut Library) {
     }
 }
 
+/// Only the second game.
+fn only(all: Vec<Achievement>) -> impl FnOnce(&mut Library) {
+    move |library| {
+        let game = &listed(2)[1];
+        library
+            .start_sync(Store::Steam, ACCOUNT, std::slice::from_ref(game))
+            .unwrap();
+        library
+            .finish_game(Store::Steam, game, &all, Timestamp(1_700_000_000))
+            .unwrap();
+    }
+}
+
+/// Three games, and a new one whose achievements arrived incomplete.
+fn with_a_new_game(library: &mut Library) {
+    games(3)(library);
+    let games = with_playtime(4);
+    library.start_sync(Store::Steam, ACCOUNT, &games).unwrap();
+    for (game, count) in games.iter().zip(1..=3) {
+        let all: Vec<_> = (0..count)
+            .map(|one| achievement(&one.to_string()))
+            .collect();
+        library
+            .finish_game(Store::Steam, game, &all, Timestamp(1_700_000_000))
+            .unwrap();
+    }
+    library.leave_incomplete(Store::Steam, "4").unwrap();
+}
+
+fn with_playtime(count: u32) -> Vec<ListedGame> {
+    let mut games = listed(count);
+    for game in &mut games {
+        game.playtime_minutes = Some(150);
+    }
+    games
+}
+
+const NOT_BROUGHT_IN: &str = "Achievements not brought in yet";
+
 impl App {
+    /// A sync takes the library, as when it starts.
+    fn start_sync(&mut self) -> Library {
+        self.home.update(&mut self.cx, |home, _| {
+            home.syncing = Some(Syncing::default());
+            home.library.take().unwrap()
+        })
+    }
+
+    fn receive(&mut self, event: Event) {
+        self.home
+            .update(&mut self.cx, |home, cx| home.receive(event, cx));
+        self.cx.run_until_parked_with_frame();
+    }
+
+    fn finished(&mut self, finished: Finished) {
+        self.receive(Event::Progress(Progress {
+            done: 1,
+            total: 4,
+            finished: Some(finished),
+        }));
+    }
+
+    /// A sync ends with the second game.
+    fn saved(&mut self, library: &mut Library, all: &[Achievement]) {
+        library
+            .finish_game(Store::Steam, &listed(2)[1], all, Timestamp(1_700_000_000))
+            .unwrap();
+        let saved = library.game(Store::Steam, "2").unwrap().unwrap();
+        self.finished(Finished::Saved(saved));
+    }
+
+    /// Whether each button that says something works.
+    fn work(&mut self, label: &str) -> Vec<bool> {
+        self.cx.run_until_parked_with_frame();
+        self.cx.update(|window, _| {
+            let tree = window.last_a11y_tree_update().expect("there was a frame");
+            let nodes = tree.nodes.iter().map(|(_, node)| node);
+            let buttons = nodes.filter(|node| node.role() == Role::Button);
+            let buttons = buttons.filter(|node| node.label() == Some(label));
+            buttons.map(|node| !node.is_disabled()).collect()
+        })
+    }
+
     fn detail(&self) -> Option<Entity<DetailView>> {
         self.home.read_with(&self.cx, |home, _| match &home.screen {
             Screen::Game(detail) => Some(detail.clone()),
@@ -209,27 +299,17 @@ fn what_was_revealed_stays_that_way(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_sync_can_start_from_a_game(cx: &mut TestAppContext) {
-    let without_secrets = |library: &mut Library| {
-        let game = &listed(2)[1];
-        library
-            .start_sync(Store::Steam, ACCOUNT, std::slice::from_ref(game))
-            .unwrap();
-        let unknown = Achievement {
-            secret: None,
-            ..achievement("a")
-        };
-        library
-            .finish_game(Store::Steam, game, &[unknown], Timestamp(1_700_000_000))
-            .unwrap();
+    let unknown = Achievement {
+        secret: None,
+        ..achievement("a")
     };
-
     // There is no key, so the button does nothing.
-    let mut app = App::open(cx, None, without_secrets);
+    let mut app = App::open(cx, None, only(vec![unknown.clone()]));
     app.click("cover-steam-2");
     app.click("detail-sync");
     assert_eq!(app.steam.calls(), Vec::<String>::new());
 
-    let mut app = App::open(cx, Some(KEY), without_secrets);
+    let mut app = App::open(cx, Some(KEY), only(vec![unknown]));
     app.click("cover-steam-2");
     app.sees(&["Game 2", "0 of 1"]);
     app.click("detail-sync");
@@ -285,6 +365,144 @@ fn a_game_changes_when_the_sync_ends_with_it(cx: &mut TestAppContext) {
     app.press("escape");
     app.click("cover-steam-3");
     app.sees(&["Game 3", "0 of 7", "Missing 7, from most to least common"]);
+}
+
+/// What had the focus went away, and the keyboard goes on from the button that goes back.
+#[track_caller]
+fn goes_on_from_back(app: &mut App, next: &str) {
+    assert_eq!(app.focused().as_deref(), Some("Shelf"));
+    app.press("tab");
+    assert_eq!(app.focused().as_deref(), Some(next));
+    app.press("escape");
+    assert_eq!(app.detail(), None, "Escape goes back");
+}
+
+#[gpui::test]
+fn the_focus_goes_to_the_way_back_when_a_game_can_be_read_again(cx: &mut TestAppContext) {
+    let mut app = App::open(cx, Some(KEY), games(3));
+    let broken = app.folder.path().join("broken");
+    std::fs::create_dir_all(broken.join("library.db")).unwrap();
+    app.home
+        .update(&mut app.cx, |home, _| home.folder = Some(broken.clone()));
+    app.click("cover-steam-2");
+    app.press("tab");
+    app.press("enter");
+    app.sees(&[NOT_OPENED]);
+    assert_eq!(app.focused().as_deref(), Some("Try again"));
+
+    std::fs::remove_dir(broken.join("library.db")).unwrap();
+    games(3)(&mut Library::open(&broken.join("library.db")).unwrap());
+    app.press("enter");
+    app.sees(&["0 of 2"]);
+    app.does_not_see(&[NOT_OPENED]);
+    goes_on_from_back(&mut app, "Secret, reveal the description of Name 0");
+}
+
+#[gpui::test]
+fn the_focus_goes_to_the_way_back_when_a_secret_is_not_there_anymore(cx: &mut TestAppContext) {
+    let not_a_secret = Achievement {
+        secret: Some(false),
+        ..achievement("0")
+    };
+    for changed in [unlocked("0"), not_a_secret] {
+        let mut app = App::open(cx, Some(KEY), games(3));
+        app.click("cover-steam-2");
+        app.press("tab");
+        let secret = "Secret, reveal the description of Name 0";
+        assert_eq!(app.focused().as_deref(), Some(secret));
+        let mut library = app.start_sync();
+        app.saved(&mut library, &[changed, achievement("1")]);
+        goes_on_from_back(&mut app, "Secret, reveal the description of Name 1");
+    }
+}
+
+#[gpui::test]
+fn the_focus_goes_to_the_way_back_when_its_button_stops_working(cx: &mut TestAppContext) {
+    let unknown = Achievement {
+        secret: None,
+        ..achievement("0")
+    };
+    // The person uses it.
+    let mut app = App::open(cx, Some(KEY), only(vec![unknown.clone()]));
+    app.click("cover-steam-2");
+    app.press("tab");
+    assert_eq!(app.focused().as_deref(), Some("Sync"));
+    app.press("enter");
+    app.sees(&["Pond Racer", "1 of 2"]);
+    goes_on_from_back(&mut app, "Secret, reveal the description of B");
+
+    // Another sync starts.
+    let mut app = App::open(cx, Some(KEY), only(vec![unknown]));
+    app.click("cover-steam-2");
+    app.press("tab");
+    assert_eq!(app.focused().as_deref(), Some("Sync"));
+    let library = app.start_sync();
+    app.receive(Event::Listed(Shelf::read(&library).unwrap()));
+    assert_eq!(app.work("Sync"), [false]);
+    assert_eq!(app.focused().as_deref(), Some("Shelf"));
+    app.press("escape");
+    assert_eq!(app.detail(), None);
+}
+
+#[gpui::test]
+fn the_focus_goes_to_the_way_back_when_the_bar_to_jump_goes_away(cx: &mut TestAppContext) {
+    let missing = |from: u32| (from..32).map(|one| achievement(&one.to_string()));
+    let before = [unlocked("0")].into_iter().chain(missing(1)).collect();
+    let mut app = App::open(cx, Some(KEY), only(before));
+    app.click("cover-steam-2");
+    app.press("end");
+    app.press("tab");
+    assert_eq!(app.focused().as_deref(), Some("Missing 31"));
+    let mut library = app.start_sync();
+    let after: Vec<_> = ["0", "1"]
+        .map(unlocked)
+        .into_iter()
+        .chain(missing(2))
+        .collect();
+    app.saved(&mut library, &after);
+    goes_on_from_back(&mut app, "Secret, reveal the description of Name 2");
+}
+
+#[gpui::test]
+fn the_focus_is_not_lost_in_the_shelf(cx: &mut TestAppContext) {
+    let goes_on = |app: &mut App| {
+        app.press("tab");
+        assert_eq!(app.focused().as_deref(), Some("Shelf"));
+        app.press("tab");
+        assert_eq!(app.focused().as_deref(), Some("Try again"));
+    };
+    // The game is not in the shelf when the person comes back.
+    let mut app = App::open(cx, Some(KEY), with_a_new_game);
+    app.click("cover-steam-4");
+    let mut library = app.start_sync();
+    library
+        .start_sync(Store::Steam, ACCOUNT, &with_playtime(4))
+        .unwrap();
+    app.receive(Event::Listed(Shelf::read(&library).unwrap()));
+    app.home.update(&mut app.cx, |home, _| {
+        home.library = Some(library);
+        home.syncing = None;
+    });
+    app.press("escape");
+    assert_eq!(app.detail(), None);
+    goes_on(&mut app);
+
+    // It leaves the shelf while it has the focus.
+    let mut app = App::open(cx, Some(KEY), with_a_new_game);
+    app.click("cover-steam-4");
+    app.press("escape");
+    let new = format!("Game 4, {NOT_BROUGHT_IN}");
+    assert_eq!(app.focused().as_deref(), Some(&*new));
+    let mut library = app.start_sync();
+    library
+        .start_sync(Store::Steam, ACCOUNT, &with_playtime(4))
+        .unwrap();
+    app.receive(Event::Listed(Shelf::read(&library).unwrap()));
+    app.home.update(&mut app.cx, |home, _| {
+        home.library = Some(library);
+        home.syncing = None;
+    });
+    goes_on(&mut app);
 }
 
 #[gpui::test]
