@@ -33,15 +33,6 @@ pub enum Problem {
     Unavailable,
 }
 
-impl Problem {
-    fn new(error: &(dyn Error + 'static)) -> Self {
-        match error.downcast_ref() {
-            Some(library::Error::TooNew) => Self::TooNew,
-            _ => Self::Unavailable,
-        }
-    }
-}
-
 /// What the window needs to work.
 pub struct Opened {
     pub library: Library,
@@ -87,7 +78,10 @@ pub fn credential(folder: Option<&Path>) -> String {
 pub fn open_library(folder: Option<&Path>) -> Result<Opened, Problem> {
     open(folder).map_err(|error| {
         eprintln!("Could not open the library: {error}");
-        Problem::new(&*error)
+        match error.downcast_ref() {
+            Some(library::Error::TooNew) => Problem::TooNew,
+            _ => Problem::Unavailable,
+        }
     })
 }
 
@@ -104,13 +98,16 @@ fn open(folder: Option<&Path>) -> Result<Opened, Box<dyn Error>> {
     })
 }
 
+/// The library could not be read. Why is already in the log.
+pub struct Unreadable;
+
 /// Reads a game through another connection, for the same reason as below. There is none if the
 /// library does not have it and no sync has it left.
 pub fn read_detail(
     folder: Option<&Path>,
     store: Store,
     store_id: &str,
-) -> Result<Option<Detail>, Problem> {
+) -> Result<Option<Detail>, Unreadable> {
     let read = || -> Result<Option<Detail>, Box<dyn Error>> {
         let folder = folder.ok_or("there is no folder")?;
         let library = Library::open(&folder.join(LIBRARY_FILE))?;
@@ -118,7 +115,7 @@ pub fn read_detail(
     };
     read().map_err(|error| {
         eprintln!("Could not read a game: {error}");
-        Problem::new(&*error)
+        Unreadable
     })
 }
 

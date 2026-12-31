@@ -31,7 +31,7 @@ use gpui::{
 
 use crate::{
     covers::{CoverImages, Shown, Wanted},
-    data::{self, Problem},
+    data::{self, Unreadable},
     rows::{self, Edges, Move},
     scrollbar::Grab,
 };
@@ -211,11 +211,11 @@ impl DetailView {
         });
     }
 
-    fn has_read(&mut self, read: Result<Option<Detail>, Problem>, cx: &mut Context<Self>) {
+    fn has_read(&mut self, read: Result<Option<Detail>, Unreadable>, cx: &mut Context<Self>) {
         let detail = match read {
             Ok(Some(detail)) => Some(detail),
             Ok(None) => return cx.emit(Asked::Leave),
-            Err(_) => None,
+            Err(Unreadable) => None,
         };
         let held = self.held();
         self.is_unreadable = detail.is_none();
