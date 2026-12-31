@@ -1,8 +1,13 @@
 //! Which covers are asked for, and which ones stay in memory. Every image is made up.
 
-use std::{path::Path, rc::Rc, sync::Mutex};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Mutex,
+};
 
 use completoad_core::{
+    covers::Kind,
     i18n::Texts,
     library::{Details, Library, ListedGame, Store},
     shelf::Shelf,
@@ -12,7 +17,10 @@ use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 use tempfile::TempDir;
 
 use super::*;
-use crate::{colors::Colors, shelf::Move};
+use crate::{
+    colors::Colors,
+    shelf::{Move, ShelfView},
+};
 
 /// Gives the same image for each path, except the ones that a test breaks.
 #[derive(Default)]
@@ -57,8 +65,17 @@ fn encoded(width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
     bytes.into_inner()
 }
 
+/// It has the beginning and the end of an image, and nobody can decode what is between them.
+fn not_an_image() -> Vec<u8> {
+    let mut image = png(20, 30);
+    let middle = image.len() / 2;
+    image[10..middle].fill(0);
+    image
+}
+
 struct App {
     shelf: Entity<ShelfView>,
+    images: Entity<CoverImages>,
     server: Arc<FakeServer>,
     cx: VisualTestContext,
     folder: TempDir,
@@ -68,8 +85,9 @@ fn path(game: usize) -> String {
     format!("steam/apps/{game}/cover.png?t=1")
 }
 
-fn cover(game: usize) -> Cover {
-    Cover {
+fn cover(game: usize) -> Picture {
+    Picture {
+        kind: Kind::Cover,
         store: Store::Steam,
         store_id: game.to_string(),
         path: path(game),
@@ -110,15 +128,17 @@ impl App {
 
     fn empty(cx: &mut TestAppContext, folder: TempDir) -> Self {
         let server = Arc::new(FakeServer::default());
+        let images = cx.new(|_| CoverImages::new(server.clone()));
+        images.update(cx, |images, _| {
+            images.open(Arc::new(Covers::open(folder.path())));
+        });
         let (shelf, cx) = cx.add_window_view(|_, cx| {
             cx.set_global(Colors::for_appearance(WindowAppearance::Light));
-            let mut shelf = ShelfView::new(Rc::new(Texts::for_tag("en")), server.clone());
-            let covers = Covers::open(folder.path().join("covers"));
-            shelf.covers.open(Arc::new(covers));
-            shelf
+            ShelfView::new(Rc::new(Texts::for_tag("en")), images.clone(), cx)
         });
         let app = Self {
             shelf,
+            images,
             server,
             cx,
             folder,
@@ -140,8 +160,8 @@ impl App {
 
     /// The images in memory, in the order of the games.
     fn images(&self) -> Vec<(usize, Arc<RenderImage>)> {
-        self.shelf.read_with(&self.cx, |shelf, _| {
-            let ready = shelf.covers.ready.iter();
+        self.images.read_with(&self.cx, |images, _| {
+            let ready = images.ready.iter();
             let mut images: Vec<_> = ready
                 .map(|(cover, ready)| (cover.store_id.parse().unwrap(), ready.image.clone()))
                 .collect();
@@ -155,9 +175,9 @@ impl App {
     }
 
     /// What is seen in the place of a cover.
-    fn sees(&self, cover: &Cover) -> &'static str {
-        self.shelf
-            .read_with(&self.cx, |shelf, _| match shelf.covers.get(cover) {
+    fn sees(&self, cover: &Picture) -> &'static str {
+        self.images
+            .read_with(&self.cx, |images, _| match images.get(cover) {
                 Shown::Image(_) => "image",
                 Shown::NotYet => "not yet",
                 Shown::Nothing => "name",
@@ -166,16 +186,27 @@ impl App {
 
     /// What a new sync does.
     fn try_again(&mut self) {
-        self.shelf.update(&mut self.cx, |shelf, cx| {
-            shelf.covers.try_again();
-            cx.notify();
-        });
+        self.images.update(&mut self.cx, CoverImages::try_again);
         self.cx.run_until_parked_with_frame();
     }
 
-    fn in_folder(&self) -> usize {
+    /// The files of the covers.
+    fn files(&self) -> Vec<PathBuf> {
         let files = std::fs::read_dir(self.folder.path().join("covers"));
-        files.map_or(0, Iterator::count)
+        let files = files.into_iter().flatten();
+        files.map(|file| file.unwrap().path()).collect()
+    }
+
+    fn in_folder(&self) -> usize {
+        self.files().len()
+    }
+
+    /// Goes to the end and comes back, so the first covers have to be read again.
+    fn come_back(&mut self) {
+        for to in [Move::End, Move::Start] {
+            self.scroll(to);
+            self.cx.run_until_parked_with_frame();
+        }
     }
 }
 
@@ -217,10 +248,11 @@ fn the_ones_that_are_no_longer_seen_do_not_start(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().unwrap();
     let games = shelf_with(folder.path(), 600);
     let mut app = App::empty(cx, folder);
+    let images = app.images.clone();
     app.shelf.update_in(&mut app.cx, |shelf, window, cx| {
         shelf.set(games, cx);
         let _ = shelf.render(window, cx);
-        assert_eq!(shelf.covers.loading.len(), AT_ONCE);
+        assert_eq!(images.read(cx).loading.len(), AT_ONCE);
         // The person goes to the end before any of them arrives.
         shelf.scroll(Move::End, cx);
         let _ = shelf.render(window, cx);
@@ -240,12 +272,9 @@ fn a_cover_that_does_not_arrive_leaves_the_name(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().unwrap();
     let games = shelf_with(folder.path(), 5);
     let mut app = App::empty(cx, folder);
-    let mut not_an_image = png(20, 30);
-    let middle = not_an_image.len() / 2;
-    not_an_image[10..middle].fill(0);
     app.server.breaks(&path(0), None);
     app.server.breaks(&path(1), Some(b"<html>".to_vec()));
-    app.server.breaks(&path(2), Some(not_an_image));
+    app.server.breaks(&path(2), Some(not_an_image()));
     app.server.breaks(&path(3), Some(png(5_000, 1)));
     app.set(games);
     app.cx.run_until_parked_with_frame();
@@ -269,7 +298,7 @@ fn a_cover_that_does_not_arrive_leaves_the_name(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_one_before_is_seen_until_the_new_one_arrives(cx: &mut TestAppContext) {
     let mut app = App::new(cx, 1);
-    let new = Cover {
+    let new = Picture {
         path: "steam/apps/0/new/cover.png".to_owned(),
         ..cover(0)
     };
@@ -292,6 +321,14 @@ fn the_one_before_is_seen_until_the_new_one_arrives(cx: &mut TestAppContext) {
     assert_eq!(app.sees(&new), "image");
     assert_eq!(app.server.asked(), [new.path.as_str()]);
     let old = app.images();
+    let files = app.files();
+
+    // It arrives whole, but it does not open.
+    app.server.breaks(&new.path, Some(not_an_image()));
+    app.try_again();
+    assert_eq!(app.server.asked(), [new.path.as_str()]);
+    assert_eq!(app.sees(&new), "image");
+    assert_eq!(app.files(), files, "the one before is still there");
 
     app.server.works();
     app.try_again();
@@ -299,6 +336,66 @@ fn the_one_before_is_seen_until_the_new_one_arrives(cx: &mut TestAppContext) {
     assert_eq!(app.sees(&new), "image");
     assert_ne!(app.images()[0].1.id, old[0].1.id);
     assert_eq!(app.in_folder(), 1);
+}
+
+#[gpui::test]
+fn a_file_that_is_broken_arrives_again_at_once(cx: &mut TestAppContext) {
+    let mut app = App::new(cx, 600);
+    app.come_back();
+    let files = app.files();
+    let (first, second) = (path(0), path(1));
+    let break_file = |start: &str, content: &[u8]| {
+        let is_it = |file: &&PathBuf| {
+            file.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(start)
+        };
+        std::fs::write(files.iter().find(is_it).unwrap(), content).unwrap();
+    };
+
+    app.scroll(Move::End);
+    app.cx.run_until_parked_with_frame();
+    break_file("steam-0-", b"half");
+    break_file("steam-1-", &not_an_image());
+    app.server.breaks(&second, None);
+    app.server.asked();
+    app.scroll(Move::Start);
+    app.cx.run_until_parked_with_frame();
+    let mut asked = app.server.asked();
+    asked.sort_unstable();
+    assert_eq!(asked, [first, second], "only the ones that were broken");
+    assert_eq!(
+        (app.sees(&cover(0)), app.sees(&cover(1))),
+        ("image", "name")
+    );
+    assert_eq!(app.in_folder(), files.len() - 1);
+
+    // The one that did not arrive is not asked for again until the next sync.
+    app.server.works();
+    app.come_back();
+    assert_eq!(app.server.asked(), Vec::<String>::new());
+    app.try_again();
+    assert_eq!(app.server.asked(), [path(1)]);
+    assert_eq!(app.sees(&cover(1)), "image");
+}
+
+#[gpui::test]
+fn a_cover_that_cannot_be_saved_is_seen(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("covers"), "This is not a folder.").unwrap();
+    let games = shelf_with(folder.path(), 600);
+    let mut app = App::empty(cx, folder);
+    app.set(games);
+    app.cx.run_until_parked_with_frame();
+    assert_eq!(app.sees(&cover(0)), "image");
+    app.server.asked();
+    app.come_back();
+    assert_eq!(app.sees(&cover(0)), "image");
+    assert!(
+        app.server.asked().contains(&path(0)),
+        "it is only in memory"
+    );
 }
 
 #[gpui::test]
@@ -368,7 +465,8 @@ fn a_cover_that_is_no_longer_there_is_tried_once_with_each_scale(cx: &mut TestAp
 
 #[test]
 fn an_image_is_never_made_larger() {
-    let size = |width, height, wanted, format| {
+    let size = |width, height, wanted: u32, format| {
+        let wanted = size(wanted, wanted * 3 / 2);
         let image = decode(&encoded(width, height, format), wanted).unwrap();
         let size = image.size(0);
         (size.width.0, size.height.0)
@@ -381,7 +479,17 @@ fn an_image_is_never_made_larger() {
 }
 
 #[test]
+fn an_icon_is_a_square() {
+    let icon = |side| {
+        let image = decode(&encoded(side, side, ImageFormat::Jpeg), size(52, 52)).unwrap();
+        image.size(0).map(|side| side.0)
+    };
+    assert_eq!(icon(256), size(52, 52));
+    assert_eq!(icon(32), size(32, 32));
+}
+
+#[test]
 fn the_colors_are_the_ones_of_the_image() {
-    let image = decode(&png(2, 3), 2).unwrap();
+    let image = decode(&png(2, 3), size(2, 3)).unwrap();
     assert_eq!(image.as_bytes(0).unwrap()[..4], [0, 100, 200, 255]);
 }

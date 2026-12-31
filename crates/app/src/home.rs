@@ -39,6 +39,7 @@ use sync::Syncing;
 
 use crate::{
     colors::Colors,
+    covers::CoverImages,
     data::{Contents, Opened, Problem},
     shelf::{Move, ShelfView},
     text_field::{self, TextField},
@@ -72,7 +73,7 @@ pub fn key_bindings() -> impl IntoIterator<Item = KeyBinding> {
 #[derive(Clone)]
 pub struct Connection {
     pub transport: Arc<dyn Transport>,
-    /// Where the covers are. It does not need the key.
+    /// Where the images are. It does not need the key.
     pub covers: Arc<dyn Download>,
     /// Blocks the thread that calls it.
     pub sleep: fn(Duration),
@@ -89,6 +90,7 @@ pub struct Home {
     library: Option<Library>,
     /// What the library says about the last sync.
     last_sync: SyncState,
+    images: Entity<CoverImages>,
     shelf: Entity<ShelfView>,
     key: SavedKey,
     screen: Screen,
@@ -218,8 +220,10 @@ impl Home {
             .detach();
         }
 
+        let images = cx.new(|_| CoverImages::new(connection.covers.clone()));
         let mut home = Self {
-            shelf: cx.new(|_| ShelfView::new(texts.clone(), connection.covers.clone())),
+            shelf: cx.new(|cx| ShelfView::new(texts.clone(), images.clone(), cx)),
+            images,
             texts,
             folder,
             connection,
@@ -263,7 +267,7 @@ impl Home {
                 ..
             }) => {
                 self.library = Some(library);
-                self.shelf.update(cx, |shelf, _| shelf.covers.open(covers));
+                self.images.update(cx, |images, _| images.open(covers));
                 self.has(contents, cx);
                 self.show(Screen::Shelf, window, cx);
                 self.read_key(false, window, cx);

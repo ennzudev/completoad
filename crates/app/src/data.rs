@@ -24,9 +24,6 @@ const DATA_FOLDER: &str = if cfg!(debug_assertions) {
 
 const LIBRARY_FILE: &str = "library.db";
 
-/// Where the images of the games are, next to the library.
-const COVERS_FOLDER: &str = "covers";
-
 /// Why the library did not open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Problem {
@@ -96,7 +93,7 @@ fn open(folder: Option<&Path>) -> Result<Opened, Box<dyn Error>> {
         theme: library.theme()?,
         library,
         contents,
-        covers: Arc::new(Covers::open(folder.join(COVERS_FOLDER))),
+        covers: Arc::new(Covers::open(folder)),
     })
 }
 

@@ -7,7 +7,7 @@ use std::{
 };
 
 use completoad_core::{
-    covers::{Cover, Covers, Download},
+    covers::{Covers, Download, Kind, Picture},
     library::Store,
 };
 use tempfile::TempDir;
@@ -39,7 +39,7 @@ impl Download for FakeServer {
     }
 }
 
-/// A folder for the covers, which does not exist until there is one.
+/// The folder of the app. The ones of the images do not exist until there is one.
 struct Folder(TempDir);
 
 impl Folder {
@@ -52,18 +52,27 @@ impl Folder {
     }
 
     fn open(&self) -> Covers {
-        Covers::open(self.path())
+        Covers::open(self.0.path())
     }
 
-    /// The names of its files.
+    /// The names of the covers.
     fn files(&self) -> Vec<String> {
-        let files = fs::read_dir(self.path()).into_iter().flatten();
-        let mut names: Vec<_> = files
-            .map(|file| file.unwrap().file_name().into_string().unwrap())
-            .collect();
-        names.sort();
-        names
+        names(&self.path())
     }
+
+    /// The names of the icons.
+    fn icons(&self) -> Vec<String> {
+        names(&self.0.path().join("icons"))
+    }
+}
+
+fn names(folder: &Path) -> Vec<String> {
+    let files = fs::read_dir(folder).into_iter().flatten();
+    let mut names: Vec<_> = files
+        .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
 }
 
 const HEADER: [u8; 4] = [0xFF, 0xD8, 0xFF, 0xE0];
@@ -84,18 +93,54 @@ fn png(content: &[u8]) -> Vec<u8> {
 const OLD: &str = "steam/apps/10/library_600x900.jpg?t=1";
 const NEW: &str = "steam/apps/10/0a1b/library_capsule.jpg?t=2";
 
-fn cover(path: &str) -> Cover {
-    Cover {
+fn cover(path: &str) -> Picture {
+    Picture {
+        kind: Kind::Cover,
         store: Store::Steam,
         store_id: "10".to_owned(),
         path: path.to_owned(),
     }
 }
 
+fn large(path: &str) -> Picture {
+    Picture {
+        kind: Kind::LargeCover,
+        ..cover(path)
+    }
+}
+
+fn icon(path: &str) -> Picture {
+    Picture {
+        kind: Kind::Icon,
+        ..cover(path)
+    }
+}
+
+/// What an image that nobody can decode has inside. It looks whole.
+const NOT_AN_IMAGE: &[u8] = b"not an image";
+
+/// Whoever shows an image opens it. Here, that is only looking at it.
+fn open(image: &[u8]) -> Option<Vec<u8>> {
+    let is_good = !image
+        .windows(NOT_AN_IMAGE.len())
+        .any(|part| part == NOT_AN_IMAGE);
+    is_good.then(|| image.to_owned())
+}
+
 /// The image of a cover, and whether it is the one that the store has now.
 fn read(covers: &Covers, path: &str) -> Option<(Vec<u8>, bool)> {
-    let saved = covers.read(&cover(path)).expect("it can be read")?;
+    let saved = covers.read(&cover(path), open)?;
     Some((saved.image, saved.is_current))
+}
+
+/// Brings an image, which has to arrive and stay in the folder.
+#[track_caller]
+fn bring(covers: &Covers, picture: &Picture, image: &[u8]) -> Vec<u8> {
+    let brought = covers
+        .download(picture, &FakeServer::with(image), open)
+        .expect("it arrives");
+    assert!(brought.not_saved.is_none(), "{:?}", brought.not_saved);
+    brought.image
 }
 
 #[test]
@@ -116,7 +161,8 @@ fn a_cover_is_downloaded_only_once() {
         let covers = folder.open();
         let server = FakeServer::with(&image);
         assert_ne!(read(&covers, path), Some((image.clone(), true)));
-        assert_eq!(covers.download(&cover(path), &server).unwrap(), image);
+        let brought = covers.download(&cover(path), &server, open).unwrap();
+        assert_eq!(brought.image, image);
         assert_eq!(server.asked(), [path]);
         assert_eq!(folder.files(), [name]);
 
@@ -127,29 +173,35 @@ fn a_cover_is_downloaded_only_once() {
 }
 
 #[test]
-fn the_old_cover_stays_until_the_new_one_is_saved() {
+fn the_old_cover_stays_until_the_new_one_opens() {
     let folder = Folder::new();
     let covers = folder.open();
     let (old, new) = (jpeg(b"old"), jpeg(b"new"));
-    covers
-        .download(&cover(OLD), &FakeServer::with(&old))
-        .unwrap();
+    bring(&covers, &cover(OLD), &old);
     // Its id starts with the same digits.
-    let other = Cover {
+    let other = Picture {
         store_id: "100".to_owned(),
         ..cover(OLD)
     };
-    covers.download(&other, &FakeServer::with(&old)).unwrap();
+    bring(&covers, &other, &old);
+    let files = folder.files();
 
     assert_eq!(read(&covers, NEW), Some((old.clone(), false)));
-    covers
-        .download(&cover(NEW), &FakeServer::default())
-        .expect_err("the server does not have it");
-    assert_eq!(read(&covers, NEW), Some((old.clone(), false)));
+    for (reason, server) in [
+        ("the server does not have it", FakeServer::default()),
+        (
+            "it looks whole, but it is not an image",
+            FakeServer::with(&jpeg(NOT_AN_IMAGE)),
+        ),
+    ] {
+        let brought = covers.download(&cover(NEW), &server, open);
+        assert!(brought.is_none(), "{reason}");
+        assert_eq!(server.asked(), [NEW], "{reason}");
+        assert_eq!(folder.files(), files, "{reason}");
+        assert_eq!(read(&covers, NEW), Some((old.clone(), false)), "{reason}");
+    }
 
-    covers
-        .download(&cover(NEW), &FakeServer::with(&new))
-        .unwrap();
+    bring(&covers, &cover(NEW), &new);
     assert_eq!(read(&covers, NEW), Some((new, true)));
     assert_eq!(
         folder.files(),
@@ -160,7 +212,7 @@ fn the_old_cover_stays_until_the_new_one_is_saved() {
         "the old one is no longer there"
     );
     assert_eq!(
-        covers.read(&other).unwrap().map(|saved| saved.image),
+        covers.read(&other, open).map(|saved| saved.image),
         Some(old)
     );
 }
@@ -173,6 +225,7 @@ fn broken_images() -> Vec<(&'static str, Vec<u8>)> {
         ("half a JPEG", half(jpeg(b"a cover"))),
         ("only the header of a JPEG", HEADER.to_vec()),
         ("half a PNG", half(png(b"a cover"))),
+        ("something that nobody can decode", jpeg(NOT_AN_IMAGE)),
     ]
 }
 
@@ -185,9 +238,8 @@ fn a_cover_that_does_not_arrive_whole_leaves_no_file() {
         .map(|(reason, image)| (reason, FakeServer::with(&image)))
         .chain([("nothing", FakeServer::default())]);
     for (reason, server) in servers {
-        covers
-            .download(&cover(OLD), &server)
-            .expect_err("there is no cover");
+        let brought = covers.download(&cover(OLD), &server, open);
+        assert!(brought.is_none(), "{reason}");
         assert_eq!(server.asked(), [OLD], "{reason}");
         assert!(folder.files().is_empty(), "{reason}: {:?}", folder.files());
         assert_eq!(read(&covers, OLD), None, "{reason}");
@@ -195,57 +247,120 @@ fn a_cover_that_does_not_arrive_whole_leaves_no_file() {
 }
 
 #[test]
-fn a_file_that_is_broken_is_deleted() {
+fn a_file_that_is_broken_is_deleted_as_if_it_was_never_there() {
     let folder = Folder::new();
     let covers = folder.open();
-    let save = |image: &[u8]| {
-        covers
-            .download(&cover(OLD), &FakeServer::with(&jpeg(b"cover")))
-            .unwrap();
-        let file = folder.path().join(&folder.files()[0]);
-        fs::write(file, image).unwrap();
-    };
+    let good = jpeg(b"cover");
+    let breaks = |name: &str, image: &[u8]| fs::write(folder.path().join(name), image).unwrap();
     for (reason, image) in broken_images() {
-        save(&image);
-        covers.read(&cover(OLD)).expect_err("the file is broken");
-        assert!(folder.files().is_empty(), "{reason}");
+        bring(&covers, &cover(OLD), &good);
+        let old = folder.files().remove(0);
+        breaks(&old, &image);
         assert_eq!(read(&covers, OLD), None, "{reason}");
-    }
+        assert!(folder.files().is_empty(), "{reason}");
 
-    // It looks whole, but nobody could decode it.
-    save(&jpeg(b"not a cover"));
-    covers.forget(&cover(OLD));
-    assert!(folder.files().is_empty());
-    covers.forget(&cover(OLD));
+        // The one before is broken, and the new one has not arrived.
+        bring(&covers, &cover(OLD), &good);
+        breaks(&old, &image);
+        assert_eq!(read(&covers, NEW), None, "{reason}");
+        assert!(folder.files().is_empty(), "{reason}");
+
+        // The new one is broken, and the one before is still there.
+        bring(&covers, &cover(OLD), &good);
+        breaks(
+            "steam-10-steam_apps_10_0a1b_library_capsule.jpg_t_2",
+            &image,
+        );
+        assert_eq!(read(&covers, NEW), Some((good.clone(), false)), "{reason}");
+        assert_eq!(folder.files(), [old], "{reason}");
+    }
 }
 
 #[test]
 fn what_an_interrupted_download_left_is_deleted_at_the_beginning() {
     let folder = Folder::new();
     let covers = folder.open();
-    covers
-        .download(&cover(OLD), &FakeServer::with(&jpeg(b"cover")))
-        .unwrap();
-    let saved = folder.files();
+    bring(&covers, &cover(OLD), &jpeg(b"cover"));
+    bring(&covers, &icon("a.jpg"), &jpeg(b"icon"));
+    let (saved, icons) = (folder.files(), folder.icons());
     let write = |name: &str| fs::write(folder.path().join(name), b"half").unwrap();
     write(&format!("{}.part", saved[0]));
     write("steam-20-other.jpg.part");
+    write("../icons/steam-20-other.jpg.part");
     assert_eq!(read(&covers, NEW).unwrap().0, jpeg(b"cover"));
 
     folder.open();
     assert_eq!(folder.files(), saved);
+    assert_eq!(folder.icons(), icons);
 }
 
 #[test]
-fn a_cover_that_cannot_be_saved_is_an_error() {
+fn a_cover_that_cannot_be_saved_is_still_seen() {
     let folder = Folder::new();
     fs::write(folder.path(), "This is not a folder.").unwrap();
     let covers = folder.open();
-    let error = covers
-        .download(&cover(OLD), &FakeServer::with(&jpeg(b"cover")))
-        .expect_err("there is nowhere to save it");
+    let server = FakeServer::with(&jpeg(b"cover"));
+    let brought = covers.download(&cover(OLD), &server, open).unwrap();
+    assert_eq!(brought.image, jpeg(b"cover"));
+    let error = brought.not_saved.expect("there is nowhere to save it");
     assert!(!error.to_string().is_empty());
     assert_eq!(read(&covers, OLD), None);
+}
+
+#[test]
+fn a_cover_that_cannot_be_saved_does_not_take_the_one_before_with_it() {
+    let folder = Folder::new();
+    let covers = folder.open();
+    bring(&covers, &cover(OLD), &jpeg(b"old"));
+    let files = folder.files();
+    // Nothing can be written where the new one goes until it is whole.
+    let name = "steam-10-steam_apps_10_0a1b_library_capsule.jpg_t_2.part";
+    fs::create_dir(folder.path().join(name)).unwrap();
+
+    let server = FakeServer::with(&jpeg(b"new"));
+    let brought = covers.download(&cover(NEW), &server, open).unwrap();
+    assert_eq!(brought.image, jpeg(b"new"));
+    assert!(brought.not_saved.is_some());
+    assert_eq!(read(&covers, NEW), Some((jpeg(b"old"), false)));
+    assert!(files.iter().all(|file| folder.files().contains(file)));
+}
+
+#[test]
+fn each_kind_of_image_only_takes_the_place_of_its_own_kind() {
+    let folder = Folder::new();
+    let covers = folder.open();
+    let image = |picture: &Picture| {
+        let saved = covers.read(picture, open)?;
+        saved.is_current.then_some(saved.image)
+    };
+    let (small, big) = (jpeg(b"small"), jpeg(b"large"));
+    // The same path, so that only the kind tells them apart.
+    bring(&covers, &cover(OLD), &small);
+    assert_eq!(covers.read(&large(OLD), open), None, "it is another image");
+    bring(&covers, &large(OLD), &big);
+    let icons = [icon("apps/10/a.jpg"), icon("apps/10/b.jpg")];
+    for icon in &icons {
+        bring(&covers, icon, &small);
+    }
+    assert_eq!(
+        (image(&cover(OLD)), image(&large(OLD))),
+        (Some(small), Some(big))
+    );
+    assert_eq!(folder.files().len(), 2);
+    assert_eq!(
+        folder.icons(),
+        ["steam-10-apps_10_a.jpg", "steam-10-apps_10_b.jpg"]
+    );
+    assert_eq!(covers.read(&icon("apps/10/c.jpg"), open), None);
+
+    let new = jpeg(b"new");
+    bring(&covers, &large(NEW), &new);
+    assert_eq!(image(&cover(OLD)), Some(jpeg(b"small")));
+    assert_eq!(image(&large(NEW)), Some(new.clone()));
+    bring(&covers, &cover(NEW), &new);
+    assert_eq!(image(&large(NEW)), Some(new));
+    assert_eq!(folder.files().len(), 2, "only the ones before are gone");
+    assert_eq!(folder.icons().len(), 2);
 }
 
 #[test]
@@ -258,9 +373,7 @@ fn a_strange_path_stays_inside_of_the_folder() {
         "a/../../b",
         "ñ:*|<>\"",
     ] {
-        covers
-            .download(&cover(path), &FakeServer::with(&jpeg(b"cover")))
-            .unwrap();
+        bring(&covers, &cover(path), &jpeg(b"cover"));
         let files = folder.files();
         assert_eq!(files.len(), 1, "{files:?}");
         assert!(files[0].starts_with("steam-10-"), "{files:?}");

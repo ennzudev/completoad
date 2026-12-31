@@ -150,7 +150,7 @@ impl App {
             theme: library.theme().unwrap(),
             contents: Contents::read(&library).unwrap(),
             library,
-            covers: Arc::new(Covers::open(folder.path().join("covers"))),
+            covers: Arc::new(Covers::open(folder.path())),
         };
 
         if let Some(key) = key {

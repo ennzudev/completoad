@@ -11,7 +11,7 @@ use futures::{StreamExt, channel::mpsc};
 use gpui::{Context, Task, Window, prelude::*};
 
 use super::{Action, Home, SavedKey, notice::Stopped};
-use crate::data::Contents;
+use crate::{covers::CoverImages, data::Contents};
 
 /// How the one that is working goes.
 #[derive(Default)]
@@ -60,10 +60,7 @@ impl Home {
         self.syncing = Some(Syncing::default());
         self.stopped = None;
         self.incomplete_hidden = false;
-        self.shelf.update(cx, |shelf, cx| {
-            shelf.covers.try_again();
-            cx.notify();
-        });
+        self.images.update(cx, CoverImages::try_again);
         // The button that started it is not there anymore.
         window.focus(&self.focus_handle, cx);
         cx.notify();

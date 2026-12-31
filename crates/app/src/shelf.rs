@@ -7,20 +7,19 @@ use std::{
     collections::{BTreeMap, HashMap},
     ops::Range,
     rc::Rc,
-    sync::Arc,
 };
 
 use completoad_core::{
-    covers::{Cover, Download},
+    covers::{Kind, Picture},
     i18n::{TextId, Texts},
     library::Store,
     shelf::{Note, Section, SectionKind, Shelf, ShelfGame},
     steam::Finished,
 };
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, ListAlignment, ListOffset, ListState,
+    AnyElement, Context, Div, ElementId, Entity, FontWeight, ListAlignment, ListOffset, ListState,
     ObjectFit, Pixels, Rgba, Role, SharedString, Window, canvas, div, img, list, prelude::*, px,
-    relative, rgb,
+    relative, rgb, size,
 };
 
 use crate::{
@@ -53,7 +52,7 @@ pub struct ShelfView {
     list: ListState,
     held: Option<Held>,
     grab: Grab,
-    pub covers: CoverImages,
+    images: Entity<CoverImages>,
 }
 
 /// Something that the list draws as a whole.
@@ -209,7 +208,8 @@ fn rows(sections: Vec<Section>, width: f32) -> Vec<Row> {
 }
 
 impl ShelfView {
-    pub fn new(texts: Rc<Texts>, server: Arc<dyn Download>) -> Self {
+    pub fn new(texts: Rc<Texts>, images: Entity<CoverImages>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&images, |_, _, cx| cx.notify()).detach();
         Self {
             texts,
             shelf: Shelf::default(),
@@ -219,7 +219,7 @@ impl ShelfView {
             list: ListState::new(0, ListAlignment::Top, px(0.)),
             held: None,
             grab: Grab::default(),
-            covers: CoverImages::new(server),
+            images,
         }
     }
 
@@ -383,10 +383,11 @@ impl ShelfView {
         let games = near.iter().flat_map(|row| match row {
             Row::Heading { .. } => Default::default(),
             Row::Games { kind, games, .. } => {
-                let width = (Grid::new(*kind, self.width).widest() * scale).round() as u32;
+                let width = Grid::new(*kind, self.width).widest() * scale;
                 let covers = games.iter().filter_map(cover_of);
+                let size = size(width, width * 1.5).map(|side| side.round() as u32);
                 covers
-                    .map(|cover| Wanted { cover, width })
+                    .map(|picture| Wanted { picture, size })
                     .collect::<Vec<_>>()
             }
         });
@@ -404,7 +405,10 @@ impl ShelfView {
             Row::Games { kind, games, last } => {
                 let grid = Grid::new(*kind, self.width);
                 let below = if *last { AFTER_SECTION } else { grid.below };
-                let games = games.iter().map(|game| self.game(game, grid, &colors));
+                let images = self.images.read(cx);
+                let games = games
+                    .iter()
+                    .map(|game| self.game(game, grid, images, &colors));
                 div()
                     .flex()
                     .items_start()
@@ -441,9 +445,9 @@ impl ShelfView {
             .child(div().text_color(colors.muted).child(games))
     }
 
-    fn cover(&self, game: &ShelfGame, width: f32, colors: &Colors) -> Div {
+    fn cover(&self, game: &ShelfGame, width: f32, images: &CoverImages, colors: &Colors) -> Div {
         let left = game.note == Some(Note::LeftLibrary);
-        let shown = cover_of(game).map_or(Shown::Nothing, |cover| self.covers.get(&cover));
+        let shown = cover_of(game).map_or(Shown::Nothing, |cover| images.get(&cover));
         div()
             .w(px(width))
             .h(px(width * 1.5))
@@ -463,7 +467,13 @@ impl ShelfView {
     }
 
     /// A game, which is a single thing for a screen reader.
-    fn game(&self, game: &ShelfGame, grid: Grid, colors: &Colors) -> impl IntoElement {
+    fn game(
+        &self,
+        game: &ShelfGame,
+        grid: Grid,
+        images: &CoverImages,
+        colors: &Colors,
+    ) -> impl IntoElement + use<> {
         let progress = game.progress.map(|(unlocked, total)| {
             let text = self.texts.get(TextId::GameProgress { unlocked, total });
             (text, unlocked as f32 / total as f32)
@@ -514,15 +524,16 @@ impl ShelfView {
             .aria_label(said)
             .flex_none()
             .w(px(grid.cover))
-            .child(self.cover(game, grid.cover, colors))
+            .child(self.cover(game, grid.cover, images, colors))
             .child(name)
             .children(progress)
             .children(note.map(line))
     }
 }
 
-fn cover_of(game: &ShelfGame) -> Option<Cover> {
-    Some(Cover {
+fn cover_of(game: &ShelfGame) -> Option<Picture> {
+    Some(Picture {
+        kind: Kind::Cover,
         store: game.store,
         store_id: game.store_id.clone(),
         path: game.cover.clone()?,
@@ -580,7 +591,8 @@ impl Render for ShelfView {
         let width = window.viewport_size().width - crate::home::MENU_WIDTH;
         self.fit((f32::from(width) - 2. * SIDE).max(1.));
         let near = self.covers_near(window);
-        self.covers.show(near, window, cx);
+        self.images
+            .update(cx, |images, cx| images.show(near, window, cx));
         let colors = Colors::of(cx);
         div()
             .size_full()

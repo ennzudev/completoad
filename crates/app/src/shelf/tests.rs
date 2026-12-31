@@ -1,6 +1,11 @@
 //! How the games are arranged, and what stays in its place when they change.
 
-use completoad_core::library::{Achievement, Details, Library, ListedGame, Progress, Timestamp};
+use std::sync::Arc;
+
+use completoad_core::{
+    covers::Download,
+    library::{Achievement, Details, Library, ListedGame, Progress, Timestamp},
+};
 use gpui::{
     Entity, Modifiers, MouseButton, Point, ScrollDelta, ScrollEvent, TestAppContext,
     VisualTestContext, point, size,
@@ -57,7 +62,8 @@ impl App {
         let games = Shelf::read(&library).unwrap();
         let (shelf, cx) = cx.add_window_view(|_, cx| {
             cx.set_global(Colors::for_appearance(gpui::WindowAppearance::Light));
-            let mut shelf = ShelfView::new(Rc::new(Texts::for_tag("en")), Arc::new(NoServer));
+            let images = cx.new(|_| CoverImages::new(Arc::new(NoServer)));
+            let mut shelf = ShelfView::new(Rc::new(Texts::for_tag("en")), images, cx);
             shelf.set(games, cx);
             shelf
         });
