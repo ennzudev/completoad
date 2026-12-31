@@ -150,6 +150,14 @@ impl App {
         })
     }
 
+    /// Whether something is drawn where a person sees it.
+    fn is_in_sight(&mut self, selector: &'static str) -> bool {
+        self.cx.run_until_parked_with_frame();
+        let window = self.cx.update(|window, _| window.viewport_size().height);
+        let bounds = self.cx.debug_bounds(selector);
+        bounds.is_some_and(|bounds| bounds.bottom() > gpui::px(0.) && bounds.top() < window)
+    }
+
     fn shelf_top(&self) -> (Vec<String>, gpui::Pixels) {
         self.home
             .read_with(&self.cx, |home, cx| home.shelf.read(cx).first_row())
@@ -660,8 +668,8 @@ fn the_focus_is_not_lost_in_the_shelf(cx: &mut TestAppContext) {
     goes_on(&mut app);
 }
 
-#[gpui::test]
-fn a_new_game_has_the_focus_when_it_comes_back_to_another_place(cx: &mut TestAppContext) {
+/// Someone opens a new game, and a sync brings it with these achievements before they go back.
+fn a_new_game_comes_back(cx: &mut TestAppContext, achievements: &[Achievement]) -> App {
     // The new one was played, so it is the only game to finish and goes at the top.
     let all = || {
         let mut games = listed(61);
@@ -695,15 +703,61 @@ fn a_new_game_has_the_focus_when_it_comes_back_to_another_place(cx: &mut TestApp
     library.start_sync(Store::Steam, ACCOUNT, &all()).unwrap();
     app.receive(Event::Listed(Shelf::read(&library).unwrap()));
 
-    // It has no achievements, so now it is the last one and nobody sees it.
     library
-        .finish_game(Store::Steam, &all()[60], &[], Timestamp(1_700_000_000))
+        .finish_game(
+            Store::Steam,
+            &all()[60],
+            achievements,
+            Timestamp(1_700_000_000),
+        )
         .unwrap();
     let saved = library.game(Store::Steam, "61").unwrap().unwrap();
     app.finished(Finished::Saved(saved));
     app.press("escape");
     assert_eq!(app.detail(), None);
+    app
+}
+
+#[gpui::test]
+fn a_new_game_has_the_focus_when_it_comes_back_to_another_place(cx: &mut TestAppContext) {
+    // It has no achievements, so now it is the last one and nobody sees it.
+    let mut app = a_new_game_comes_back(cx, &[]);
     assert_eq!(app.focused().as_deref(), Some("Game 61"));
+    assert!(!app.is_in_sight("cover-steam-61"));
+    // The keyboard goes on from there. The names are in order, so this is the one before it.
+    app.press("shift-tab");
+    assert_eq!(app.focused().as_deref(), Some("Game 9, 0 of 1"));
+}
+
+#[gpui::test]
+fn a_new_game_keeps_the_focus_when_it_comes_back_and_the_shelf_moves(cx: &mut TestAppContext) {
+    // It goes back to the top, where it is seen.
+    let mut app = a_new_game_comes_back(cx, &[achievement("0")]);
+    assert_eq!(app.focused().as_deref(), Some("Game 61, 0 of 1"));
+    assert!(app.is_in_sight("cover-steam-61"));
+    app.press("end");
+    assert!(!app.is_in_sight("cover-steam-61"));
+    assert_eq!(app.focused().as_deref(), Some("Game 61, 0 of 1"));
+}
+
+#[gpui::test]
+fn a_secret_that_comes_back_can_have_the_focus(cx: &mut TestAppContext) {
+    let all: Vec<_> = (0..60).map(|one| achievement(&one.to_string())).collect();
+    let mut app = App::open(cx, Some(KEY), only(all.clone()));
+    app.click("cover-steam-2");
+    app.press("tab");
+    let secret = "Secret, reveal the description of Name 0";
+    assert_eq!(app.focused().as_deref(), Some(secret));
+    // The store takes it out of the game, and then puts it back.
+    let mut library = app.start_sync();
+    app.saved(&mut library, &all[1..]);
+    assert_eq!(app.focused().as_deref(), Some("Shelf"));
+    app.saved(&mut library, &all);
+    app.press("tab");
+    assert_eq!(app.focused().as_deref(), Some(secret));
+    app.press("end");
+    assert!(!app.is_in_sight("secret-0"));
+    assert_eq!(app.focused().as_deref(), Some(secret));
 }
 
 #[gpui::test]

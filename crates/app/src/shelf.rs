@@ -248,6 +248,7 @@ impl ShelfView {
     }
 
     /// Gives a handle to each game. The ones that already had one keep it, and the focus with it.
+    /// One that is not here anymore loses both, and is like any other if it comes back.
     fn make_handles(&mut self, cx: &mut Context<Self>) {
         let mut before = mem::take(&mut self.handles);
         let handles = self.all().map(|(_, game)| {
@@ -257,6 +258,8 @@ impl ShelfView {
             (id, handle)
         });
         self.handles = handles.collect();
+        let has_handle = |id: &GameId| self.handles.contains_key(id);
+        self.focused = self.focused.take().filter(has_handle);
     }
 
     /// The game that has the focus, and its place among all of them.
