@@ -1,14 +1,17 @@
 # The name of the app, also used as the window title. Do not translate it.
 app-name = Completoad
 
-# Shown when the library has no games.
+# Shown when Steam is connected and the library has no games.
 library-empty = There are no games here yet.
 
-# Shown when a newer version of the app has already used the library.
-library-too-new = This library is from a newer version of Completoad. Update the app to open it.
+## Window that opens when the library does not. Text between ** is shown in bold.
 
-# Shown when the library does not open for any other reason.
-library-unavailable = Completoad could not open your library.
+# A newer version of the app has already used the library.
+library-too-new = Your library is from a newer version
+library-too-new-detail = You used it with a newer Completoad than this one. **Your data is fine,** you only need to update the app to open it.
+# Any other reason. The folder is shown below the detail.
+library-unavailable = Completoad could not open your library
+library-unavailable-detail = The file may be damaged, open in another program or not allowed to be read. **We deleted nothing:** it is still in this folder.
 
 ## Connect screen, shown while there is no Steam key.
 
@@ -27,28 +30,91 @@ connect-profile-help = It starts with steamcommunity.com/id/ or steamcommunity.c
 connect-submit = Connect and bring in my games
 connect-checking = Checking your key…
 
-## Import screen, shown while the games arrive.
+## Menu, always at the left of the window.
+
+menu-shelf = Shelf
+menu-settings = Settings
+# These two take the place of button-sync.
+menu-syncing = Syncing
+menu-connect-store = Connect a store
+
+## Shelf. Each section goes before how many games it has.
+
+shelf-to-finish = To finish
+shelf-completed = At 100%
+shelf-not-started = Not started
+shelf-no-achievements = No achievements
+# How many achievements of a game are unlocked.
+game-progress = { $unlocked } of { $total }
+game-left-library = No longer in your Steam
+game-not-updated = Not updated
+game-no-achievements-yet = Achievements not brought in yet
+# Shown while there is no key.
+empty-connect-title = Bring in your Steam games
+empty-connect = Completoad reads your library, your hours and your achievements with a key of your own, which stays on this computer.
+
+## Notices of the menu. They are short, and Settings says more.
 
 import-title = Bringing in your games
-import-progress = { $done } of { $total }
-import-note = You can close the app. What has arrived is saved, and you can continue with the rest later.
+# How many games are done.
+notice-importing = { $done } of { $total }. You can close the app and continue later.
+notice-left-title =
+    { $total ->
+        [one] { $left } of { $total } game to go
+       *[other] { $left } of { $total } games to go
+    }
+# $time is in minutes and seconds, such as 0:30.
+notice-pause = Steam asked for a pause. It continues by itself in { $time }.
+notice-connection-lost = The connection to Steam was lost.
+notice-steam-down = Steam is not responding properly.
+notice-steam-down-title = Steam is not responding
+notice-busy = Steam asked to wait. Continue in a few minutes.
+# Shown when the app opens and the last sync did not end.
+notice-left-reopen = They were left from last time.
+notice-offline-title = No internet
+notice-offline = What you saved is still here.
+notice-key-rejected-title = Steam rejected your key
+notice-key-rejected = Your games are still here, but they are not updated.
+notice-key-unreadable-title = Your key could not be read
+notice-key-unreadable = Paste it again to update your games.
+notice-private-title = Your profile is private
+notice-private = Steam does not let Completoad read your games.
+notice-profile-title = Profile not found
+notice-profile = Check the link you pasted.
+notice-other-account-title = It is another Steam account
+notice-other-account = This library belongs to another account. Nothing changed.
+notice-not-saved-title = Could not save
+notice-not-saved = Check that there is space on the disk.
+notice-not-saved-left =
+    { $count ->
+        [one] Check that there is space on the disk. { $count } game to go.
+       *[other] Check that there is space on the disk. { $count } games to go.
+    }
+notice-incomplete-title =
+    { $count ->
+        [one] { $count } incomplete game
+       *[other] { $count } incomplete games
+    }
+notice-incomplete = Steam did not send all of their achievements.
+
+## Settings.
+
+settings-appearance = Appearance
+settings-theme = Theme
+theme-light = Light
+theme-dark = Dark
+theme-system = Same as the system
+settings-stores = Stores
+store-steam = Steam
+store-connected = Connected.
+store-not-connected = Not connected.
+settings-new-key = New Steam key
+settings-key-hint = 32 letters and numbers
+settings-private-next = Once you change it, come back here and sync.
+
+## What Settings says about a sync.
+
 import-pause = Steam asked for a pause. Completoad will continue in { $seconds } s.
-
-## Summary, shown when Steam is connected.
-
-ready-title = Your Steam is in Completoad
-# These three go below a number, which is not part of the text. $count is that number.
-ready-games =
-    { $count ->
-        [one] game
-       *[other] games
-    }
-ready-completed = completed
-ready-achievements =
-    { $count ->
-        [one] achievement
-       *[other] achievements
-    }
 games-left =
     { $count ->
         [one] { $count } game to go. The rest are already saved.
@@ -67,21 +133,42 @@ button-sync = Sync
 button-change-key = Change key
 button-retry = Try again
 button-continue = Continue
+button-connect-steam = Connect Steam
+button-connect = Connect
+button-paste-key = Paste the key
+button-see-how = See how to change it
+button-check-profile = Check the profile
+button-check-account = Check the account
+button-hide = Hide
+button-save = Save
+button-get-key = Get a key
+button-open-privacy = Open Steam privacy settings
+button-open-again = Try again
+button-open-folder = Open the folder
+button-download = Download the new version
+button-close = Close
 
-## What kind of notice it is, shown above its text.
+## Buttons of the window, which a screen reader says.
+
+window-minimize = Minimize
+window-maximize = Maximize
+window-restore = Restore
+
+## What kind of message it is, shown next to its text when someone connects.
 
 notice-error = Error
-notice-warning = Warning
 notice-wait = Please wait
 
-## What can go wrong.
+## What can go wrong. The words between ** are the ones that stand out.
 
 problem-key-malformed = That is not a Steam key. It is 32 letters and numbers, without spaces.
 problem-profile-unrecognized = Completoad does not recognize that link. Paste the one that starts with steamcommunity.com/id/ or steamcommunity.com/profiles/.
-problem-profile-not-found = Steam cannot find that profile. Check the link.
-problem-other-account = This library belongs to another Steam account. Paste the link to that account.
-problem-key-rejected = Steam rejected your key. Check it or create another one.
-problem-profile-private = Steam does not let Completoad see your games. In your profile's privacy settings, set “Game details” to public.
+problem-profile-not-found = **Steam cannot find that profile.** Check the link.
+problem-other-account = **This library belongs to another Steam account.** Paste the link to that account.
+problem-key-rejected = **Steam rejected your key.** Check it or create another one.
+# What the system had was not a key, or it did not let the app read it.
+problem-key-unreadable = **Completoad could not read your saved key.** Paste it again.
+problem-profile-private = **Steam does not let Completoad see your games.** In your profile's privacy settings, set “Game details” to public.
 problem-offline = There is no connection to Steam. Check your internet. Your library is as it was.
 # When some games are left, the ones before them are already saved.
 problem-offline-left =
@@ -96,7 +183,7 @@ problem-steam-down-left =
        *[other] Steam is not responding properly. { $count } games to go; wait a few minutes and continue.
     }
 problem-key-not-saved = Completoad could not save your key on this computer, so it did not connect Steam.
-problem-library-not-saved = Completoad could not save to your library. Check that there is space on the disk.
+problem-library-not-saved = **Completoad could not save to your library.** Check that there is space on the disk.
 problem-busy =
     { $count ->
         [one] Steam is not taking more requests for now. { $count } game to go; wait a few minutes and continue.

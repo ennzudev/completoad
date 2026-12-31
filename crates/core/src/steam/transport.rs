@@ -73,6 +73,23 @@ impl Http {
             agent: config.build().new_agent(),
         }
     }
+
+    /// For the tests. Nothing reaches the network.
+    #[cfg(test)]
+    pub(crate) fn answered_by(instead_of_the_network: impl ureq::middleware::Middleware) -> Self {
+        Self::with(config().middleware(instead_of_the_network))
+    }
+
+    /// A file that anyone can download, or `None` if it does not arrive whole or is larger than
+    /// `limit`. It goes without the key.
+    pub(crate) fn file(&self, address: &str, limit: u64) -> Option<Vec<u8>> {
+        let mut response = self.agent.get(address).call().ok()?;
+        if response.status() != 200 {
+            return None;
+        }
+        let body = response.body_mut().with_config();
+        body.limit(limit).read_to_vec().ok()
+    }
 }
 
 fn config() -> ConfigBuilder<AgentScope> {
@@ -162,7 +179,7 @@ mod tests {
     ) -> Result<Response, Failure> {
         let instead_of_the_network =
             move |sent: Sent<SendBody<'_>>, _: MiddlewareNext<'_>| answer(sent);
-        Http::with(config().middleware(instead_of_the_network)).send(&Request {
+        Http::answered_by(instead_of_the_network).send(&Request {
             path: "IPlayerService/GetOwnedGames/v1",
             parameters: vec![("input", "{\"a\": 1}&b=2".to_owned())],
             key,

@@ -13,8 +13,8 @@ use completoad_core::{
         self, Achievement, DateSource, Game, Library, Medal, Progress as State, Store, Timestamp,
     },
     steam::{
-        self, Error, Failure, Key, Profile, Progress, Request, Response, Steam, Transport, Wait,
-        steam_language,
+        self, Error, Failure, Finished, Key, Profile, Progress, Request, Response, Steam,
+        Transport, Wait, steam_language,
     },
 };
 use serde_json::{Value, json};
@@ -48,6 +48,8 @@ type Unlock = (&'static str, bool, i64);
 struct FakeGame {
     id: u32,
     kind: Option<u8>,
+    /// What the store says about its images, if it is asked.
+    assets: Value,
     achievements: Vec<Unlock>,
 }
 
@@ -188,6 +190,7 @@ impl FakeSteam {
             }
             "GetItems" => {
                 let input: Value = serde_json::from_str(&parameters["input_json"]).unwrap();
+                let with_assets = input["data_request"]["include_assets"] == json!(true);
                 let items: Vec<_> = input["ids"]
                     .as_array()
                     .unwrap()
@@ -195,10 +198,15 @@ impl FakeSteam {
                     .map(|asked| {
                         let id = asked["appid"].as_u64().unwrap();
                         let game = self.games.iter().find(|game| u64::from(game.id) == id);
-                        match game.unwrap().kind {
-                            Some(kind) => json!({"appid": id, "success": 1, "type": kind}),
-                            None => json!({"id": id, "success": 15}),
+                        let game = game.unwrap();
+                        let Some(kind) = game.kind else {
+                            return json!({"id": id, "success": 15});
+                        };
+                        let mut item = json!({"appid": id, "success": 1, "type": kind});
+                        if with_assets && !game.assets.is_null() {
+                            item["assets"] = game.assets.clone();
                         }
+                        item
                     })
                     .collect();
                 ok(json!({"response": {"store_items": items}}))
@@ -264,8 +272,18 @@ fn game(id: u32, achievements: &[Unlock]) -> FakeGame {
     FakeGame {
         id,
         kind: Some(0),
+        assets: Value::Null,
         achievements: achievements.to_vec(),
     }
+}
+
+/// What the store says about the images of a game.
+fn assets(id: u32, cover: &str) -> Value {
+    json!({
+        "asset_url_format": format!("steam/apps/{id}/${{FILENAME}}?t=1700000000"),
+        "library_capsule": cover,
+        "library_hero": "hero.jpg",
+    })
 }
 
 fn owned(game: &FakeGame) -> Value {
@@ -502,7 +520,11 @@ fn what_steam_does_not_say_stays_as_it_was_if_the_sync_continues_later() {
         let mut names = Vec::new();
         folder
             .run(&silent(), |client, library| {
-                client.resume_sync(library, NOW, &mut |progress| names.push(progress.game))
+                client.resume_sync(library, NOW, &mut |progress| {
+                    if let Some(Finished::Saved(game)) = progress.finished {
+                        names.push(game.name);
+                    }
+                })
             })
             .unwrap();
         assert_eq!(names, ["Game 20", "Game 30"], "{text:?}");
@@ -1268,32 +1290,224 @@ fn only_the_calls_that_need_the_key_have_it() {
     }
 }
 
+/// What a sync says while it works, from the beginning or from where it was.
+fn progress(folder: &Folder, steam: &FakeSteam, starts: bool) -> (Vec<Progress>, bool) {
+    let mut seen = Vec::new();
+    let result = folder.run(steam, |client, library| {
+        if starts {
+            client.start_sync(library, ACCOUNT)?;
+        }
+        client.resume_sync(library, NOW, &mut |progress| {
+            // What it says is already saved.
+            if let Some(Finished::Saved(game)) = &progress.finished {
+                assert!(folder.games().contains(game), "{game:?}");
+            }
+            seen.push(progress);
+        })
+    });
+    assert!(!shows_the_key(&format!("{seen:?}")));
+    (seen, result.is_ok())
+}
+
+/// How many are done, of how many, and which game it finished with.
+fn steps(seen: &[Progress]) -> Vec<(u32, u32, Option<String>)> {
+    seen.iter()
+        .map(|progress| {
+            let finished = progress.finished.as_ref().map(|finished| match finished {
+                Finished::Saved(game) => format!("saved {}", game.store_id),
+                Finished::Incomplete(game) => format!("incomplete {}", game.store_id),
+                Finished::LeftOut => "left out".to_owned(),
+            });
+            (progress.done, progress.total, finished)
+        })
+        .collect()
+}
+
 #[test]
 fn the_progress_says_the_game_and_how_many_are_done() {
     let folder = Folder::new();
-    let mut seen = Vec::new();
     let steam = FakeSteam::new(three_games());
-    folder
-        .run(&steam, |client, library| {
-            client.start_sync(library, ACCOUNT)?;
-            client.resume_sync(library, NOW, &mut |progress| seen.push(progress))
-        })
-        .unwrap();
-
-    let expected = |game: &str, done| Progress {
-        game: game.to_owned(),
-        done,
-        total: 3,
-    };
+    let (seen, complete) = progress(&folder, &steam, true);
+    assert!(complete);
+    let step = |done, finished: &str| (done, 3, Some(finished.to_owned()));
     assert_eq!(
-        seen,
+        steps(&seen),
         [
-            expected("Game 10", 0),
-            expected("Game 20", 1),
-            expected("Game 30", 2),
+            (0, 3, None),
+            step(1, "saved 10"),
+            step(2, "saved 20"),
+            step(3, "saved 30"),
         ]
     );
-    assert!(!shows_the_key(&format!("{seen:?}")));
+    let saved: Vec<_> = seen
+        .into_iter()
+        .filter_map(|progress| match progress.finished? {
+            Finished::Saved(game) => Some(game),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(saved, folder.games());
+}
+
+#[test]
+fn the_progress_counts_the_whole_library_after_continuing() {
+    let folder = Folder::new();
+    let busy =
+        FakeSteam::new(three_games()).with("GetGameAchievements", "20", || Err(Failure::Offline));
+    let (seen, complete) = progress(&folder, &busy, true);
+    assert!(!complete);
+    assert_eq!(steps(&seen).last().unwrap().0, 1);
+
+    let steam = FakeSteam::new(three_games()).with("GetGameAchievements", "20", || {
+        Ok(with_result(2, json!({})))
+    });
+    let (seen, complete) = progress(&folder, &steam, false);
+    assert!(complete);
+    assert_eq!(
+        steps(&seen),
+        [
+            (1, 3, None),
+            (2, 3, Some("incomplete 20".to_owned())),
+            (3, 3, Some("saved 30".to_owned())),
+        ],
+        "the incomplete one also counts as done"
+    );
+}
+
+#[test]
+fn a_program_that_does_not_enter_is_also_done() {
+    let folder = Folder::new();
+    let steam = FakeSteam::new([
+        FakeGame {
+            kind: Some(6),
+            ..game(10, &[])
+        },
+        game(20, &[]),
+    ]);
+    let (seen, _) = progress(&folder, &steam, true);
+    assert_eq!(
+        steps(&seen)[1..],
+        [
+            (1, 2, Some("left out".to_owned())),
+            (2, 2, Some("saved 20".to_owned())),
+        ]
+    );
+}
+
+/// The path of the cover of each game.
+fn covers(folder: &Folder) -> Vec<Option<String>> {
+    folder.games().into_iter().map(|game| game.cover).collect()
+}
+
+#[test]
+fn the_store_says_what_a_game_is_and_where_its_cover_is() {
+    let folder = Folder::new();
+    let kind = |id, kind, cover| FakeGame {
+        kind: Some(kind),
+        assets: assets(id, cover),
+        ..game(id, &[])
+    };
+    let steam = FakeSteam::new([
+        kind(10, 0, "library_600x900.jpg"),
+        kind(20, 6, "library_600x900.jpg"),
+        kind(30, 0, "0123abcd/library_capsule.jpg"),
+        kind(40, 0, "portrait.png"),
+    ]);
+    folder.sync(&steam).unwrap();
+    assert_eq!(steam.count("GetItems"), 1, "one call says both");
+    let path = |path: &str| Some(format!("steam/apps/{path}?t=1700000000"));
+    assert_eq!(
+        covers(&folder),
+        [
+            path("10/library_600x900.jpg"),
+            path("30/0123abcd/library_capsule.jpg"),
+            path("40/portrait.png"),
+        ],
+        "the second one is a program"
+    );
+}
+
+#[test]
+fn a_game_without_a_good_cover_is_synced_like_the_others() {
+    let with = |change: fn(&mut Value)| {
+        let mut assets = assets(10, "library_600x900.jpg");
+        change(&mut assets);
+        assets
+    };
+    let bad = [
+        ("nothing about images", Value::Null),
+        ("no assets", json!({})),
+        ("another type", json!("steam/apps/10/library_600x900.jpg")),
+        ("no cover", with(|a| a["library_capsule"] = Value::Null)),
+        ("an empty cover", with(|a| a["library_capsule"] = json!(""))),
+        ("a number", with(|a| a["library_capsule"] = json!(10))),
+        ("no format", with(|a| a["asset_url_format"] = Value::Null)),
+        (
+            "nowhere to put it",
+            with(|a| a["asset_url_format"] = json!("steam/apps/10/")),
+        ),
+        (
+            "a folder above",
+            with(|a| a["library_capsule"] = json!("../../10.jpg")),
+        ),
+        ("a space", with(|a| a["library_capsule"] = json!("a b.jpg"))),
+        (
+            "another server",
+            with(|a| a["library_capsule"] = json!("@example.com:80")),
+        ),
+        (
+            "a letter with an accent",
+            with(|a| a["library_capsule"] = json!("á.jpg")),
+        ),
+        (
+            "a backslash",
+            with(|a| a["library_capsule"] = json!("a\\b.jpg")),
+        ),
+        (
+            "the root of the server",
+            with(|a| a["asset_url_format"] = json!("/steam/${FILENAME}")),
+        ),
+    ];
+    for (reason, assets) in bad {
+        let folder = Folder::new();
+        let steam = FakeSteam::new([
+            FakeGame {
+                assets,
+                ..game(10, &[("a", true, LAST.0)])
+            },
+            game(20, &[]),
+        ]);
+        folder
+            .sync(&steam)
+            .unwrap_or_else(|error| panic!("{reason}: {error}"));
+        assert_eq!(covers(&folder), [None, None], "{reason}");
+        assert_eq!(folder.left(), (0, 0), "{reason}");
+    }
+}
+
+#[test]
+fn the_new_cover_of_a_saved_game_does_not_wait_for_its_achievements() {
+    let folder = Folder::new();
+    let sync = |cover: Option<&str>, starts_only: bool| {
+        let steam = FakeSteam::new([FakeGame {
+            assets: cover.map_or(Value::Null, |cover| assets(10, cover)),
+            ..game(10, &[])
+        }]);
+        folder
+            .run(&steam, |client, library| {
+                client.start_sync(library, ACCOUNT)?;
+                match starts_only {
+                    true => Ok(()),
+                    false => client.resume_sync(library, NOW, &mut |_| {}),
+                }
+            })
+            .unwrap();
+        covers(&folder).remove(0).unwrap()
+    };
+    let path = |name: &str| format!("steam/apps/10/{name}?t=1700000000");
+    assert_eq!(sync(Some("old.jpg"), false), path("old.jpg"));
+    assert_eq!(sync(None, false), path("old.jpg"));
+    assert_eq!(sync(Some("new.jpg"), true), path("new.jpg"));
 }
 
 #[test]

@@ -13,7 +13,7 @@ use gpui::{
     TextRun, UTF16Selection, Window, actions, div, fill, point, prelude::*, px, relative, size,
 };
 
-use crate::colors::Colors;
+use crate::{colors::Colors, home::ring};
 
 actions!(
     text_field,
@@ -81,6 +81,11 @@ pub struct TextField {
     /// What a screen reader calls it.
     label: SharedString,
     text: String,
+    /// What it shows while it is empty.
+    hint: Option<SharedString>,
+    height: Pixels,
+    /// Whether it goes on a panel, where the focus is a ring around it.
+    on_panel: bool,
     /// Shows dots, and does not let anyone copy it.
     secret: bool,
     enabled: bool,
@@ -114,6 +119,9 @@ impl TextField {
             focus_handle: cx.focus_handle().tab_stop(true),
             label: label.into(),
             text: String::new(),
+            hint: None,
+            height: px(40.),
+            on_panel: false,
             secret: false,
             enabled: true,
             invalid: false,
@@ -129,6 +137,16 @@ impl TextField {
         Self {
             secret: true,
             ..Self::new(label, cx)
+        }
+    }
+
+    /// A shorter one, that says what goes in it.
+    pub fn in_settings(self, hint: impl Into<SharedString>) -> Self {
+        Self {
+            hint: Some(hint.into()),
+            height: px(34.),
+            on_panel: true,
+            ..self
         }
     }
 
@@ -580,7 +598,7 @@ impl Element for Line {
             window.handle_input(&focus_handle, handler, cx);
         }
 
-        let colors = Colors::for_appearance(window.appearance());
+        let colors = Colors::of(cx);
         let origin = point(bounds.left() - painted.scroll, bounds.top());
         let x = |index| origin.x + painted.line.x_for_index(index);
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
@@ -616,10 +634,13 @@ impl Element for Line {
 
 impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = Colors::for_appearance(window.appearance());
-        let border = if self.invalid {
+        let colors = Colors::of(cx);
+        let is_focused = self.enabled && self.focus_handle.is_focused(window);
+        let border = if self.on_panel {
+            colors.line
+        } else if self.invalid {
             colors.error
-        } else if self.enabled && self.focus_handle.is_focused(window) {
+        } else if is_focused {
             colors.text
         } else {
             colors.line
@@ -633,16 +654,34 @@ impl Render for TextField {
             })
             .aria_label(self.label.clone())
             .aria_value(self.shown())
+            .when_some(self.hint.clone(), |field, hint| {
+                field.aria_placeholder(hint)
+            })
             .aria_disabled(!self.enabled)
             .flex()
             .items_center()
             .w_full()
-            .h(px(40.))
+            .relative()
+            .h(self.height)
             .px(px(12.))
             .border_1()
             .border_color(border)
             .rounded(px(6.))
             .bg(colors.background)
+            .when(self.on_panel && is_focused, |field| {
+                field.shadow(ring(colors.panel, colors.text))
+            })
+            .children(
+                (self.hint.clone())
+                    .filter(|_| self.text.is_empty())
+                    .map(|hint| {
+                        div()
+                            .absolute()
+                            .pl(px(1.))
+                            .text_color(colors.muted)
+                            .child(hint)
+                    }),
+            )
             .child(Line { field: cx.entity() })
             .when(!self.enabled, |field| field.text_color(colors.muted))
             .when(self.enabled, |field| {
@@ -680,12 +719,15 @@ impl Focusable for TextField {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+    use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowAppearance};
 
     use super::*;
 
     fn field(secret: bool, cx: &mut TestAppContext) -> (Entity<TextField>, VisualTestContext) {
-        cx.update(|cx| cx.bind_keys(key_bindings()));
+        cx.update(|cx| {
+            cx.bind_keys(key_bindings());
+            cx.set_global(Colors::for_appearance(WindowAppearance::Light));
+        });
         let (field, mut cx) = cx.add_window_view(|_, cx| {
             if secret {
                 TextField::secret("Key", cx)

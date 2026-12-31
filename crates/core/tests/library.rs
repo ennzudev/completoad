@@ -7,7 +7,7 @@ use std::{
 
 use completoad_core::library::{
     Achievement, DateSource, Error, Game, GameId, Library, ListedGame, Medal, Progress, Store,
-    SyncState, Timestamp,
+    SyncState, Theme, Timestamp,
 };
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -111,6 +111,7 @@ fn everything_is_the_same_after_closing_and_opening() {
                 store: Store::Steam,
                 store_id: "10".to_owned(),
                 name: "Pond".to_owned(),
+                cover: None,
                 playtime_minutes: None,
                 in_library: true,
                 medal: None,
@@ -122,6 +123,7 @@ fn everything_is_the_same_after_closing_and_opening() {
                 store: Store::Steam,
                 store_id: "20".to_owned(),
                 name: "Swamp".to_owned(),
+                cover: None,
                 playtime_minutes: None,
                 in_library: true,
                 medal: medal_from(DateSource::Store, LAST),
@@ -667,15 +669,115 @@ fn a_library_of_the_first_version_keeps_everything() {
         library.achievements(games[1].id).unwrap(),
         [unlocked_without_date("a"), pending("b")].map(without_description)
     );
-    assert_eq!(library.sync_state(Store::Steam).unwrap(), state(None, 0, 0));
+    assert_eq!(
+        library.sync_state(Store::Steam).unwrap(),
+        state(None, 0, 0, 0)
+    );
+}
+
+#[test]
+fn a_library_of_the_second_version_keeps_everything() {
+    let folder = Folder::new();
+    let second = folder.sql();
+    for migration in [
+        include_str!("../migrations/0001_library.sql"),
+        include_str!("../migrations/0002_steam.sql"),
+    ] {
+        second.execute_batch(migration).unwrap();
+    }
+    second
+        .execute_batch(
+            "INSERT INTO games (id, store, store_id, name, playtime_minutes, in_library) VALUES
+                 (1, 'steam', '10', 'Pond', 90, 1),
+                 (2, 'steam', '20', 'Swamp', NULL, 1),
+                 (3, 'steam', '30', 'River', 15, 0);
+             INSERT INTO achievements (id, game_id, store_id, name, unlocked, unlocked_at) VALUES
+                 (1, 1, 'a', 'Name of a', 1, 1700000000),
+                 (2, 2, 'a', 'Name of a', 0, NULL);
+             INSERT INTO medals VALUES (1, 1700000000, 'store');
+             INSERT INTO accounts VALUES ('steam', 'me');
+             INSERT INTO sync_queue
+                 (id, store, store_id, name, playtime_minutes, program, incomplete)
+             VALUES
+                 (1, 'steam', '20', 'Swamp', 5, 0, 0),
+                 (2, 'steam', '40', 'Marsh', 90, 0, 0),
+                 (3, 'steam', '50', 'Puddle', NULL, 1, 1);
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+    drop(second);
+
+    let library = folder.open();
+    let game = |id: &str, name: &str, minutes, in_library, medal, counts: (u32, u32)| {
+        let games = library.games().unwrap();
+        let saved = games.into_iter().find(|game| game.store_id == id).unwrap();
+        assert_eq!(
+            saved,
+            Game {
+                id: saved.id,
+                store: Store::Steam,
+                store_id: id.to_owned(),
+                name: name.to_owned(),
+                cover: None,
+                playtime_minutes: minutes,
+                in_library,
+                medal,
+                achievements: counts.0,
+                unlocked: counts.1,
+            }
+        );
+    };
+    assert_eq!(library.games().unwrap().len(), 3);
+    let gold = medal_from(DateSource::Store, LAST);
+    game("10", "Pond", Some(90), true, gold, (1, 1));
+    game("20", "Swamp", None, true, None, (1, 0));
+    game("30", "River", Some(15), false, None, (0, 0));
+
+    assert_eq!(
+        library.sync_state(Store::Steam).unwrap(),
+        state(Some("me"), 4, 2, 1),
+        "two in the library, and two that have not entered it"
+    );
+    assert_eq!(
+        library.next_to_sync(Store::Steam).unwrap(),
+        Some(ListedGame {
+            store_id: "20".to_owned(),
+            name: "Swamp".to_owned(),
+            cover: None,
+            playtime_minutes: Some(5),
+            program: false,
+        })
+    );
+    assert_eq!(
+        library.incomplete_games().unwrap(),
+        [(
+            Store::Steam,
+            ListedGame {
+                store_id: "50".to_owned(),
+                name: "Puddle".to_owned(),
+                cover: None,
+                playtime_minutes: None,
+                program: true,
+            }
+        )]
+    );
+    assert_eq!(library.theme().unwrap(), Theme::System);
 }
 
 fn listed(store_id: &str) -> ListedGame {
     ListedGame {
         store_id: store_id.to_owned(),
         name: format!("Game {store_id}"),
+        cover: None,
         playtime_minutes: Some(90),
         program: false,
+    }
+}
+
+fn with_cover(store_id: &str, cover: &str) -> ListedGame {
+    ListedGame {
+        cover: Some(cover.to_owned()),
+        ..listed(store_id)
     }
 }
 
@@ -686,9 +788,10 @@ fn program(store_id: &str) -> ListedGame {
     }
 }
 
-fn state(account: Option<&str>, left: u32, incomplete: u32) -> SyncState {
+fn state(account: Option<&str>, total: u32, left: u32, incomplete: u32) -> SyncState {
     SyncState {
         account: account.map(str::to_owned),
+        total,
         left,
         incomplete,
     }
@@ -734,7 +837,11 @@ fn a_sync_remembers_the_games_it_has_left() {
     let library = folder.open();
     assert_eq!(
         library.sync_state(Store::Steam).unwrap(),
-        state(Some("me"), 1, 1)
+        state(Some("me"), 3, 1, 1)
+    );
+    assert_eq!(
+        library.incomplete_games().unwrap(),
+        [(Store::Steam, listed("20"))]
     );
     assert_eq!(
         library.next_to_sync(Store::Steam).unwrap(),
@@ -808,8 +915,9 @@ fn a_new_sync_replaces_the_one_before() {
     start(&mut library, &[listed("20"), listed("10"), listed("30")]);
     assert_eq!(
         library.sync_state(Store::Steam).unwrap(),
-        state(Some("me"), 3, 0)
+        state(Some("me"), 3, 3, 0)
     );
+    assert_eq!(library.incomplete_games().unwrap(), []);
     assert_eq!(
         library.next_to_sync(Store::Steam).unwrap(),
         Some(listed("20"))
@@ -865,7 +973,7 @@ fn a_sync_that_cannot_start_changes_nothing() {
     assert_eq!(library.games().unwrap(), games);
     assert_eq!(
         library.sync_state(Store::Steam).unwrap(),
-        state(Some("me"), 1, 0)
+        state(Some("me"), 2, 1, 0)
     );
 }
 
@@ -879,7 +987,7 @@ fn a_program_only_enters_the_library_with_achievements() {
     assert_eq!(in_library(&library), [("10".to_owned(), true)]);
     assert_eq!(
         library.sync_state(Store::Steam).unwrap(),
-        state(Some("me"), 0, 0)
+        state(Some("me"), 2, 0, 0)
     );
 
     // The store used to say that this one was a game.
@@ -915,6 +1023,118 @@ fn a_game_that_cannot_be_saved_stays_in_the_sync() {
     assert_eq!(library.games().unwrap(), games);
     assert_eq!(
         library.sync_state(Store::Steam).unwrap(),
-        state(Some("me"), 1, 0)
+        state(Some("me"), 1, 1, 0)
     );
+}
+
+/// Each game with the path of its cover.
+fn covers(library: &Library) -> Vec<(String, Option<String>)> {
+    library
+        .games()
+        .unwrap()
+        .into_iter()
+        .map(|game| (game.store_id, game.cover))
+        .collect()
+}
+
+#[test]
+fn a_cover_is_not_forgotten_and_a_new_one_does_not_wait_for_its_game() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    let row = |id: &str, cover: Option<&str>| (id.to_owned(), cover.map(str::to_owned));
+
+    start(&mut library, &[with_cover("10", "old.jpg"), listed("20")]);
+    let next = library.next_to_sync(Store::Steam).unwrap();
+    assert_eq!(next, Some(with_cover("10", "old.jpg")));
+    finish(&mut library, &with_cover("10", "old.jpg"), &[]);
+    finish(&mut library, &listed("20"), &[]);
+    let old = [row("10", Some("old.jpg")), row("20", None)];
+    assert_eq!(covers(&library), old);
+
+    // The store stops saying it.
+    start(&mut library, &[listed("10"), listed("20")]);
+    assert_eq!(covers(&library), old);
+    finish(&mut library, &listed("10"), &[]);
+    assert_eq!(covers(&library), old);
+
+    start(
+        &mut library,
+        &[with_cover("10", "new.jpg"), with_cover("20", "other.png")],
+    );
+    let new = [row("10", Some("new.jpg")), row("20", Some("other.png"))];
+    assert_eq!(covers(&library), new, "before any of them is finished");
+
+    let xbox = library.save_game(Store::Xbox, "10", "Pond").unwrap();
+    start(&mut library, &[with_cover("10", "newer.jpg")]);
+    let other = library.games().unwrap().pop().unwrap();
+    assert_eq!((other.id, other.cover), (xbox, None), "another store");
+}
+
+#[test]
+fn one_game_is_read_as_it_is_among_all() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    library.save_game(Store::Xbox, "20", "Pond").unwrap();
+    start(&mut library, &[with_cover("10", "a.jpg"), listed("20")]);
+    finish(
+        &mut library,
+        &with_cover("10", "a.jpg"),
+        &[unlocked("a", LAST), unlocked("b", EARLIER)],
+    );
+    finish(
+        &mut library,
+        &listed("20"),
+        &[unlocked("a", LAST), pending("b")],
+    );
+
+    let all = library.games().unwrap();
+    assert_eq!(all.len(), 3);
+    for game in all {
+        let one = library.game(game.store, &game.store_id).unwrap();
+        assert_eq!(one, Some(game));
+    }
+    assert_eq!(library.game(Store::Steam, "30").unwrap(), None);
+}
+
+#[test]
+fn the_theme_is_the_one_of_the_system_until_there_is_another() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    assert_eq!(library.theme().unwrap(), Theme::System);
+
+    for theme in [Theme::Light, Theme::Dark, Theme::System, Theme::Dark] {
+        library.save_theme(theme).unwrap();
+        assert_eq!(library.theme().unwrap(), theme);
+    }
+    drop(library);
+    assert_eq!(folder.open().theme().unwrap(), Theme::Dark);
+
+    // A newer version could have more themes.
+    folder
+        .sql()
+        .execute("UPDATE settings SET value = 'sepia'", [])
+        .unwrap();
+    assert_eq!(folder.open().theme().unwrap(), Theme::System);
+}
+
+#[test]
+fn the_theme_is_saved_while_another_window_syncs() {
+    let folder = Folder::new();
+    let mut syncing = folder.open();
+    start(&mut syncing, &[listed("10"), listed("20")]);
+    finish(&mut syncing, &listed("10"), &[]);
+
+    // Something is halfway through saving a game.
+    let sql = folder.sql();
+    sql.execute_batch("BEGIN IMMEDIATE; UPDATE games SET name = 'Pond';")
+        .unwrap();
+    let file = folder.file();
+    let saving = std::thread::spawn(move || Library::open(&file)?.save_theme(Theme::Dark));
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    sql.execute_batch("COMMIT").unwrap();
+    saving.join().unwrap().expect("it waits for its turn");
+
+    finish(&mut syncing, &listed("20"), &[]);
+    assert_eq!(syncing.theme().unwrap(), Theme::Dark);
+    assert_eq!(syncing.games().unwrap().len(), 2);
 }
