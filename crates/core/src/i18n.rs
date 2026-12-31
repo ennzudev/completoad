@@ -2,6 +2,8 @@
 
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
 
+use crate::moment::Moment;
+
 /// A language the app can be shown in.
 pub struct Language {
     /// Its language tag, such as `es` or `pt-BR`.
@@ -13,13 +15,16 @@ pub struct Language {
     source: &'static str,
     /// What it writes between the thousands of a number.
     thousands: char,
-    /// Sets that separator in its texts. Fluent takes a function that cannot keep a value, so there
-    /// is one for each separator.
-    group_thousands: fn(&mut FluentBundle<FluentResource>),
+    /// Sets that separator in its texts, and the one that goes before the decimals. Fluent takes a
+    /// function that cannot keep a value, so there is one for each pair.
+    write_numbers: fn(&mut FluentBundle<FluentResource>),
 }
 
 macro_rules! languages {
-    ($($tag:literal, $name:literal, thousands: $thousands:literal, complete: $complete:literal;)+) => {
+    ($(
+        $tag:literal, $name:literal, thousands: $thousands:literal, decimal: $decimal:literal,
+        complete: $complete:literal;
+    )+) => {
         /// Every language of the app. The first one is English, which the others fall back to.
         pub const LANGUAGES: &[Language] = &[$(Language {
             tag: $tag,
@@ -27,15 +32,15 @@ macro_rules! languages {
             complete: $complete,
             source: include_str!(concat!("../../../locales/", $tag, ".ftl")),
             thousands: $thousands,
-            group_thousands: group_thousands::<$thousands>,
+            write_numbers: write_numbers::<$thousands, $decimal>,
         },)+];
     };
 }
 
 // To add a language, create `locales/<tag>.ftl` and add its line here.
 languages! {
-    "en", "English", thousands: ',', complete: true;
-    "es", "Español", thousands: ',', complete: true;
+    "en", "English", thousands: ',', decimal: '.', complete: true;
+    "es", "Español", thousands: ',', decimal: '.', complete: true;
 }
 
 macro_rules! text_ids {
@@ -43,30 +48,32 @@ macro_rules! text_ids {
         /// A text of the app. Each one is a message in the files of `locales/`, and its fields are
         /// the variables that the message can use. They are numbers, except for the ones that say
         /// something else.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[derive(Clone, Debug, PartialEq, Eq)]
         pub enum TextId {
             $($id $({ $($variable: text_ids!(@type $($type)?)),+ })?,)+
         }
 
         impl TextId {
-            /// Every text, with the same number in all of its variables.
+            /// Every text, with values in its variables that depend on a number.
             #[cfg(test)]
             fn all(number: u32) -> Vec<TextId> {
-                vec![$(TextId::$id $({ $($variable: number.into()),+ })?,)+]
+                vec![$(TextId::$id $({ $($variable: Variable::example(number)),+ })?,)+]
             }
 
-            fn key(self) -> &'static str {
+            fn key(&self) -> &'static str {
                 match self {
                     $(TextId::$id $({ $($variable: _),+ })? => $key,)+
                 }
             }
 
-            fn variables(self) -> Vec<(&'static str, FluentValue<'static>)> {
+            fn variables(&self) -> FluentArgs<'_> {
+                let mut variables = FluentArgs::new();
                 match self {
                     $(TextId::$id $({ $($variable),+ })? => {
-                        vec![$($((stringify!($variable), $variable.into())),+)?]
+                        $($($variable.add_to(&mut variables, stringify!($variable));)+)?
                     })+
                 }
+                variables
             }
         }
     };
@@ -74,19 +81,102 @@ macro_rules! text_ids {
     (@type $type:ident) => { $type };
 }
 
+/// What a text can say besides its words.
+trait Variable {
+    fn add_to<'a>(&'a self, variables: &mut FluentArgs<'a>, name: &'static str);
+
+    #[cfg(test)]
+    fn example(number: u32) -> Self;
+}
+
+impl Variable for u32 {
+    fn add_to<'a>(&'a self, variables: &mut FluentArgs<'a>, name: &'static str) {
+        variables.set(name, *self);
+    }
+
+    #[cfg(test)]
+    fn example(number: u32) -> Self {
+        number
+    }
+}
+
+impl Variable for String {
+    fn add_to<'a>(&'a self, variables: &mut FluentArgs<'a>, name: &'static str) {
+        variables.set(name, self.as_str());
+    }
+
+    #[cfg(test)]
+    fn example(number: u32) -> Self {
+        format!("Name {number}")
+    }
+}
+
 /// How long something takes, in seconds. A text shows it in minutes and seconds, such as `0:30`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Time(pub u32);
 
-impl From<u32> for Time {
-    fn from(seconds: u32) -> Self {
-        Self(seconds)
+impl Variable for Time {
+    fn add_to<'a>(&'a self, variables: &mut FluentArgs<'a>, name: &'static str) {
+        let Self(seconds) = self;
+        variables.set(name, format!("{}:{:02}", seconds / 60, seconds % 60));
+    }
+
+    #[cfg(test)]
+    fn example(number: u32) -> Self {
+        Self(number)
     }
 }
 
-impl From<Time> for FluentValue<'_> {
-    fn from(Time(seconds): Time) -> Self {
-        format!("{}:{:02}", seconds / 60, seconds % 60).into()
+/// A number with one decimal at most. A text shows it without the decimal if it is 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Decimal {
+    tenths: u32,
+}
+
+impl Decimal {
+    /// Divides two numbers. What is halfway goes up.
+    pub fn divide(number: u32, by: u32) -> Self {
+        let (number, by) = (u64::from(number), u64::from(by));
+        let tenths = (number * 10 + by / 2) / by;
+        Self {
+            tenths: u32::try_from(tenths).unwrap_or(u32::MAX),
+        }
+    }
+}
+
+impl Variable for Decimal {
+    fn add_to<'a>(&'a self, variables: &mut FluentArgs<'a>, name: &'static str) {
+        variables.set(name, f64::from(self.tenths) / 10.0);
+    }
+
+    #[cfg(test)]
+    fn example(number: u32) -> Self {
+        Self { tenths: number }
+    }
+}
+
+/// It gives a text everything that it can say about a date and a time, and not only one variable.
+impl Variable for Moment {
+    fn add_to<'a>(&'a self, variables: &mut FluentArgs<'a>, _: &'static str) {
+        variables.set("day", self.day);
+        variables.set("month", self.month);
+        // As a number, it would have a separator for its thousands.
+        variables.set("year", self.year.to_string());
+        variables.set("hour", self.hour);
+        variables.set("hour12", (self.hour + 11) % 12 + 1);
+        variables.set("minute", format!("{:02}", self.minute));
+        variables.set("half", if self.hour < 12 { "am" } else { "pm" });
+    }
+
+    #[cfg(test)]
+    fn example(number: u32) -> Self {
+        Self {
+            year: 2024,
+            month: (number % 12) as u8 + 1,
+            day: (number % 28) as u8 + 1,
+            hour: (number % 24) as u8,
+            minute: (number % 60) as u8,
+        }
     }
 }
 
@@ -127,6 +217,28 @@ text_ids! {
     GameNoAchievementsYet => "game-no-achievements-yet",
     EmptyConnectTitle => "empty-connect-title",
     EmptyConnect => "empty-connect",
+
+    DetailMissing { count } => "detail-missing",
+    DetailMissingOrder { count } => "detail-missing-order",
+    DetailObtained => "detail-obtained",
+    AchievementRarity { percent: Decimal } => "achievement-rarity",
+    AchievementSecret => "achievement-secret",
+    AchievementSecretLabel { name: String } => "achievement-secret-label",
+    AchievementSecretEmpty => "achievement-secret-empty",
+    DetailNoAchievements => "detail-no-achievements",
+    DetailCompleted { at: Moment } => "detail-completed",
+    DetailCompletedApprox { at: Moment } => "detail-completed-approx",
+    DetailCompletedNew { at: Moment, count } => "detail-completed-new",
+    DetailCompletedApproxNew { at: Moment, count } => "detail-completed-approx-new",
+    DetailNeedsSync => "detail-needs-sync",
+    DetailReviews { stars: Decimal, count } => "detail-reviews",
+    DetailHours { hours: Decimal } => "detail-hours",
+    DetailMinutes { minutes } => "detail-minutes",
+    DetailNotUpdated => "detail-not-updated",
+    DetailLeftLibrary => "detail-left-library",
+    DetailNoDataYet => "detail-no-data-yet",
+    Date { at: Moment } => "date",
+    TimeOfDay { at: Moment } => "time",
 
     ImportTitle => "import-title",
     NoticeImporting { done, total } => "notice-importing",
@@ -261,7 +373,7 @@ impl Texts {
     }
 
     pub fn get(&self, id: TextId) -> String {
-        let variables: FluentArgs = id.variables().into_iter().collect();
+        let variables = id.variables();
         self.bundles
             .iter()
             .find_map(|bundle| {
@@ -287,18 +399,30 @@ fn load(language: &Language) -> Result<FluentBundle<FluentResource>, String> {
         .map_err(|error| format!("`{}` is not a language tag: {error}", language.tag))?;
     let mut bundle = FluentBundle::new(vec![tag]);
     // The variables are all numbers and times, so they need no marks to keep them apart from text
-    // that is written in the other direction.
+    // that is written in the other direction. The only name goes to a screen reader, which has no
+    // direction.
     bundle.set_use_isolating(false);
-    (language.group_thousands)(&mut bundle);
+    (language.write_numbers)(&mut bundle);
     bundle
         .add_resource(parse(language)?)
         .map_err(|errors| format!("locales/{}.ftl: {errors:?}", language.tag))?;
     Ok(bundle)
 }
 
-fn group_thousands<const SEPARATOR: char>(bundle: &mut FluentBundle<FluentResource>) {
+fn write_numbers<const THOUSANDS: char, const DECIMAL: char>(
+    bundle: &mut FluentBundle<FluentResource>,
+) {
     bundle.set_formatter(Some(|value, _| match value {
-        FluentValue::Number(number) => Some(with_thousands(&number.as_string(), SEPARATOR)),
+        FluentValue::Number(number) => {
+            let number = number.as_string();
+            Some(match number.split_once('.') {
+                Some((whole, decimals)) => {
+                    let whole = with_thousands(whole, THOUSANDS);
+                    format!("{whole}{DECIMAL}{decimals}")
+                }
+                None => with_thousands(&number, THOUSANDS),
+            })
+        }
         _ => None,
     }));
 }
@@ -351,7 +475,7 @@ mod tests {
             complete: false,
             source,
             thousands: '.',
-            group_thousands: group_thousands::<'.'>,
+            write_numbers: write_numbers::<'.', ','>,
         }
     }
 
@@ -455,6 +579,96 @@ mod tests {
     }
 
     #[test]
+    fn a_decimal_has_the_separator_of_its_language_and_no_zero() {
+        let hours = |texts: &Texts, minutes| {
+            let hours = Decimal::divide(minutes, 60);
+            texts.get(TextId::DetailHours { hours })
+        };
+        for tag in ["en", "es"] {
+            let texts = Texts::for_tag(tag);
+            for (minutes, expected) in [
+                (60, "1"),
+                (252, "4.2"),
+                (357, "6"),
+                (600, "10"),
+                (212_244, "3,537.4"),
+            ] {
+                let text = hours(&texts, minutes);
+                assert_eq!(text.split(' ').next(), Some(expected), "{text}");
+            }
+        }
+        let languages = languages_with([language("qaa", "detail-hours = { $hours }")]);
+        let texts = Texts::from_languages(&languages, "qaa");
+        assert_eq!(hours(&texts, 212_244), "3.537,4");
+    }
+
+    #[test]
+    fn what_is_halfway_between_two_decimals_goes_up() {
+        for (number, by, tenths) in [(95, 20, 48), (97, 20, 49), (100, 20, 50), (0, 20, 0)] {
+            assert_eq!(Decimal::divide(number, by), Decimal { tenths }, "{number}");
+        }
+    }
+
+    #[test]
+    fn a_language_writes_dates_and_times_in_its_own_way() {
+        let languages = languages_with([language(
+            "qaa",
+            "date = { $year }/{ $month }/{ $day }\n\
+             time = { $hour }:{ $minute } or { $hour12 }:{ $minute } { $half }\n\
+             detail-completed = { date }, { time }",
+        )]);
+        let texts = Texts::from_languages(&languages, "qaa");
+        for (hour, expected) in [
+            (0, "0:05 or 12:05 am"),
+            (1, "1:05 or 1:05 am"),
+            (12, "12:05 or 12:05 pm"),
+            (23, "23:05 or 11:05 pm"),
+        ] {
+            let at = Moment {
+                year: 2024,
+                month: 2,
+                day: 21,
+                hour,
+                minute: 5,
+            };
+            assert_eq!(texts.get(TextId::Date { at }), "2024/2/21");
+            assert_eq!(texts.get(TextId::TimeOfDay { at }), expected);
+            let both = texts.get(TextId::DetailCompleted { at });
+            assert_eq!(both, format!("2024/2/21, {expected}"));
+        }
+    }
+
+    #[test]
+    fn each_month_and_each_half_of_the_day_has_its_name() {
+        for tag in ["en", "es"] {
+            let texts = Texts::for_tag(tag);
+            let at = |month, hour| Moment {
+                year: 2024,
+                month,
+                day: 21,
+                hour,
+                minute: 3,
+            };
+            let months: BTreeSet<_> = (1..=12)
+                .map(|month| texts.get(TextId::Date { at: at(month, 0) }))
+                .collect();
+            assert_eq!(months.len(), 12, "{months:?}");
+            for date in months {
+                let mut words = date.split([' ', ',']);
+                assert!(words.any(|word| word == "2024"), "{date}");
+                let mut words = date.split([' ', ',']);
+                assert!(words.any(|word| word == "21"), "{date}");
+            }
+            let [morning, evening] = [1, 13].map(|hour| {
+                let time = texts.get(TextId::TimeOfDay { at: at(1, hour) });
+                assert!(time.starts_with("1:03 "), "{time}");
+                time
+            });
+            assert_ne!(morning, evening);
+        }
+    }
+
+    #[test]
     fn one_uses_the_singular() {
         for tag in ["en", "es"] {
             let texts = Texts::for_tag(tag);
@@ -469,6 +683,15 @@ mod tests {
             differs(|count| TextId::GamesIncomplete { count });
             differs(|count| TextId::NoticeNotSavedLeft { count });
             differs(|count| TextId::NoticeIncompleteTitle { count });
+            differs(|count| TextId::DetailMissingOrder { count });
+            differs(|count| TextId::DetailCompletedNew {
+                at: Moment::example(3),
+                count,
+            });
+            differs(|count| TextId::DetailCompletedApproxNew {
+                at: Moment::example(3),
+                count,
+            });
             differs(|count| TextId::NoticeLeftTitle {
                 left: count,
                 total: count,
@@ -532,7 +755,7 @@ mod tests {
 
     #[test]
     fn every_file_has_the_texts_of_the_app() {
-        let expected: BTreeSet<_> = TextId::all(1).into_iter().map(TextId::key).collect();
+        let expected: BTreeSet<_> = TextId::all(1).iter().map(TextId::key).collect();
         let mut problems = Vec::new();
 
         for language in LANGUAGES {
@@ -572,7 +795,8 @@ mod tests {
             let texts = Texts::for_tag(language.tag);
             for number in [0, 1, 2, 5, 1_000_000] {
                 for id in TextId::all(number) {
-                    assert!(!texts.get(id).is_empty(), "{id:?} in {}", language.tag);
+                    let text = texts.get(id.clone());
+                    assert!(!text.is_empty(), "{id:?} in {}", language.tag);
                 }
             }
         }

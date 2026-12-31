@@ -3,7 +3,9 @@
 use std::{cmp::Reverse, fmt};
 
 use crate::{
+    i18n::{Decimal, TextId},
     library::{Achievement, DateSource, Details, Error, Library, Progress, Store, Timestamp},
+    moment::{Moment, TimeZone},
     shelf::Note,
 };
 
@@ -155,6 +157,50 @@ impl Detail {
         let unlocked = self.unlocked.len() as u32;
         let total = unlocked + self.missing.len() as u32;
         (total > 0).then_some((unlocked, total))
+    }
+
+    /// When the game came out. It is the date that the store says, wherever the person is.
+    pub fn released(&self) -> Option<TextId> {
+        let at = Moment::new(self.details.released_at?, &TimeZone::UTC)?;
+        Some(TextId::Date { at })
+    }
+
+    pub fn reviews(&self) -> Option<TextId> {
+        self.details.reviews.map(|reviews| TextId::DetailReviews {
+            stars: Decimal::divide(reviews.positive.into(), 20),
+            count: reviews.count,
+        })
+    }
+
+    /// How long the person has played it, or `None` if they have not.
+    pub fn playtime(&self) -> Option<TextId> {
+        match self.playtime_minutes? {
+            0 => None,
+            minutes @ 1..60 => Some(TextId::DetailMinutes { minutes }),
+            minutes => Some(TextId::DetailHours {
+                hours: Decimal::divide(minutes, 60),
+            }),
+        }
+    }
+}
+
+impl Completed {
+    pub fn text(self, zone: &TimeZone) -> Option<TextId> {
+        let at = Moment::new(self.at, zone)?;
+        Some(match (self.is_approximate, self.new) {
+            (false, 0) => TextId::DetailCompleted { at },
+            (true, 0) => TextId::DetailCompletedApprox { at },
+            (false, count) => TextId::DetailCompletedNew { at, count },
+            (true, count) => TextId::DetailCompletedApproxNew { at, count },
+        })
+    }
+}
+
+impl Missing {
+    /// How many players have it, if the store says it.
+    pub fn rarity_text(&self) -> Option<TextId> {
+        let percent = Decimal::divide(self.rarity?.into(), 10);
+        Some(TextId::AchievementRarity { percent })
     }
 }
 

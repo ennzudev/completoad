@@ -34,7 +34,7 @@ pub enum Back {
 }
 
 /// Something to tell, and what can be done about it.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Problem {
     text: TextId,
     action: Action,
@@ -54,7 +54,10 @@ impl Connect {
     pub fn refused(refused: Refused, back: Back) -> Self {
         let text = refused.text();
         let with_action = |action| Self {
-            problem: Some(Problem { text, action }),
+            problem: Some(Problem {
+                text: text.clone(),
+                action,
+            }),
             ..Self::new(back)
         };
         match refused {
@@ -210,7 +213,7 @@ impl Home {
         };
         let key = self
             .field(TextId::ConnectKey, &self.key_field)
-            .children(self.field_problem(connect.key_problem, colors));
+            .children(self.field_problem(connect.key_problem.clone(), colors));
         // A problem with the link already says how it starts.
         let help = connect
             .profile_problem
@@ -219,7 +222,7 @@ impl Home {
         let profile = self
             .field(TextId::ConnectProfile, &self.profile_field)
             .children(help)
-            .children(self.field_problem(connect.profile_problem, colors));
+            .children(self.field_problem(connect.profile_problem.clone(), colors));
         let register = self.with_bold_words(TextId::ConnectStepRegister, colors.text);
         let steps = div()
             .flex()
@@ -267,7 +270,7 @@ impl Home {
             );
         }
         let buttons = div().flex().gap(px(12.));
-        let Some(Problem { text, action }) = connect.problem else {
+        let Some(Problem { text, action }) = connect.problem.clone() else {
             return under_the_text.child(
                 buttons
                     .child(self.tall_button(Action::Connect, Style::Main, cx))

@@ -243,6 +243,7 @@ impl Home {
         } else {
             below.role(Role::Alert).text_color(colors.error).children(
                 form.problem
+                    .clone()
                     .map(|problem| self.with_bold_words(problem, colors.error)),
             )
         };

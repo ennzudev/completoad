@@ -2,10 +2,12 @@
 
 use completoad_core::{
     detail::{Completed, Description, Detail},
+    i18n::{Decimal, TextId, Texts},
     library::{
         Achievement, DateSource, Details, GameId, Library, ListedGame, Progress, Reviews, Store,
         Timestamp,
     },
+    moment::{Moment, TimeZone},
     shelf::Note,
 };
 use tempfile::TempDir;
@@ -364,4 +366,77 @@ fn a_new_game_that_arrived_incomplete_is_only_in_the_sync() {
     let detail = folder.detail();
     assert_eq!(detail.note, Some(Note::NotUpdated));
     assert_eq!(detail.progress(), Some((0, 1)));
+}
+
+#[test]
+fn the_hours_are_only_said_if_there_are_some() {
+    let mut folder = Folder::new();
+    folder.sync(&[]);
+    let hours = |minutes| {
+        let detail = Detail {
+            playtime_minutes: minutes,
+            ..folder.detail()
+        };
+        detail.playtime()
+    };
+    assert_eq!(hours(None), None);
+    assert_eq!(hours(Some(0)), None);
+    for minutes in [1, 13, 59] {
+        assert_eq!(
+            hours(Some(minutes)),
+            Some(TextId::DetailMinutes { minutes })
+        );
+    }
+    for minutes in [60, 252] {
+        let hours_played = Decimal::divide(minutes, 60);
+        let expected = TextId::DetailHours {
+            hours: hours_played,
+        };
+        assert_eq!(hours(Some(minutes)), Some(expected));
+    }
+}
+
+#[test]
+fn the_page_of_the_store_is_said_with_stars_and_a_date() {
+    let mut folder = Folder::new();
+    folder.sync(&[]);
+    let mut detail = folder.detail();
+    // At this time it is still the day before in America.
+    detail.details.released_at = Some(Timestamp(1_303_186_800));
+    let text = detail.released().expect("it has a date");
+    let english = Texts::for_tag("en");
+    assert_eq!(english.get(text), "Apr 19, 2011", "as in the store");
+    let text = detail.reviews().expect("it has reviews");
+    assert_eq!(english.get(text), "4.8 ★ from 10");
+
+    detail.details = Details::default();
+    assert_eq!((detail.released(), detail.reviews()), (None, None));
+}
+
+#[test]
+fn the_date_of_a_completed_game_is_the_one_of_the_place() {
+    let mexico = TimeZone::get("America/Mexico_City").unwrap();
+    let completed = |is_approximate, new| {
+        let completed = Completed {
+            at: LAST,
+            is_approximate,
+            new,
+        };
+        completed.text(&mexico)
+    };
+    let at = Moment::new(LAST, &mexico).unwrap();
+    assert_eq!((at.day, at.hour, at.minute), (14, 16, 13));
+    assert_eq!(completed(false, 0), Some(TextId::DetailCompleted { at }));
+    assert_eq!(
+        completed(true, 0),
+        Some(TextId::DetailCompletedApprox { at })
+    );
+    assert_eq!(
+        completed(false, 4),
+        Some(TextId::DetailCompletedNew { at, count: 4 })
+    );
+    assert_eq!(
+        completed(true, 1),
+        Some(TextId::DetailCompletedApproxNew { at, count: 1 })
+    );
 }
