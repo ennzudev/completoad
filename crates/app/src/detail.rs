@@ -86,6 +86,8 @@ pub struct DetailView {
     marked: Option<String>,
     /// Whether a sync can start now.
     can_sync: bool,
+    /// Whether those buttons keep the focus when they stop working.
+    keeps_focus: bool,
     rows: Vec<Row>,
     /// The width that the rows were made for.
     width: f32,
@@ -196,6 +198,7 @@ impl DetailView {
             found: None,
             marked: None,
             can_sync: false,
+            keeps_focus: false,
             rows: Vec::new(),
             width: 0.,
             is_new_width: true,
@@ -216,9 +219,11 @@ impl DetailView {
         (self.game.store, self.game.store_id.clone())
     }
 
-    /// Says whether the buttons that start a sync work now.
-    pub fn allow_sync(&mut self, can_sync: bool) {
+    /// Says whether the buttons that start a sync work now, and if they keep the focus when they do
+    /// not.
+    pub fn allow_sync(&mut self, can_sync: bool, keeps_focus: bool) {
         self.can_sync = can_sync;
+        self.keeps_focus = keeps_focus;
     }
 
     /// Reads the game again. What is on the screen stays until the library answers.

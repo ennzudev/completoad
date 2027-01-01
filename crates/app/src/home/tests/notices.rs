@@ -54,8 +54,8 @@ impl App {
     }
 
     /// A sync that ended with an error that the fake Steam does not give.
-    fn stop_with(&mut self, error: steam::Error, has_list: bool) {
-        self.home.update(&mut self.cx, |home, cx| {
+    pub(super) fn stop_with(&mut self, error: steam::Error, has_list: bool) {
+        self.home.update_in(&mut self.cx, |home, window, cx| {
             let library = home.library.take().unwrap();
             let done = Done {
                 contents: Contents::read(&library).ok(),
@@ -63,16 +63,17 @@ impl App {
                 has_list,
                 result: Err(error),
             };
-            home.finish_sync(done, cx);
+            home.finish_sync(done, window, cx);
         });
     }
 
     /// Opens the app again with the same folder. What was only in memory is no longer there.
-    fn open_again(&mut self) {
+    pub(super) fn open_again(&mut self) {
         let language = (self.home).read_with(&self.cx, |home, _| home.texts.tag().to_owned());
         let folder = self.folder.path().to_owned();
         let library = data::open_library(Some(&folder));
         let steam = self.steam.clone();
+        close(&mut self.cx);
         (self.home, self.cx) = open_in(&language, &mut self.cx, library, Some(folder), steam);
     }
 
@@ -488,14 +489,21 @@ fn there_is_only_one_notice_and_the_error_goes_first(cx: &mut TestAppContext) {
     app.sync_with(one_incomplete);
     app.sees(&[incomplete]);
 
-    // It is hidden until another sync leaves some. Settings still says it.
+    // It is hidden until there is another one. Settings still says it.
     app.click("notice-hide");
     app.does_not_see(&[incomplete]);
     app.click("menu-settings");
     app.does_not_see(&[incomplete]);
     app.sees(&[in_settings]);
     app.sync_with(one_incomplete);
-    app.sees(&[incomplete]);
+    app.does_not_see(&[incomplete]);
+    app.sees(&[in_settings]);
+    app.open_again();
+    app.does_not_see(&[incomplete]);
+
+    let two_incomplete = |steam: &FakeSteam| steam.answer("GetPlayerAchievements 1", 200, None, "");
+    app.sync_with(two_incomplete);
+    app.sees(&["2 incomplete games"]);
 }
 
 /// What the system has can also not be a key.
@@ -541,10 +549,10 @@ fn the_keyboard_reaches_the_whole_menu(cx: &mut TestAppContext) {
     // again, Hide, Sync, Settings.
     app.cx.simulate_keystrokes("tab tab tab tab tab tab enter");
     app.sees(&["Stores"]);
-    // Light, Dark, Same as the system, Change key.
+    // Light, Dark, Same as the system, Sync automatically, Change key.
     app.cx.simulate_keystrokes("tab tab enter");
     assert_eq!(app.saved_theme(), Theme::Dark);
-    app.cx.simulate_keystrokes("tab tab enter");
+    app.cx.simulate_keystrokes("tab tab tab enter");
     app.sees(&["New Steam key"]);
     // Paste, Save, Cancel.
     app.cx.simulate_keystrokes("tab tab enter");

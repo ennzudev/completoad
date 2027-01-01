@@ -2,7 +2,6 @@
 
 use completoad_core::{
     library::{self, Achievement},
-    shelf::Shelf,
     steam::{Finished, Progress},
 };
 
@@ -116,7 +115,7 @@ impl App {
     }
 
     /// Whether each button that says something works.
-    fn work(&mut self, label: &str) -> Vec<bool> {
+    pub(super) fn work(&mut self, label: &str) -> Vec<bool> {
         self.cx.run_until_parked_with_frame();
         self.cx.update(|window, _| {
             let tree = window.last_a11y_tree_update().expect("there was a frame");
@@ -410,7 +409,7 @@ fn a_new_game_waits_for_its_turn_in_the_sync(cx: &mut TestAppContext) {
     library
         .start_sync(Store::Steam, ACCOUNT, &with_playtime(4))
         .unwrap();
-    app.receive(Event::Listed(Shelf::read(&library).unwrap()));
+    app.receive(Event::Listed(Contents::read(&library).unwrap()));
     app.sees(&waiting);
     app.does_not_see(&[NOT_OPENED]);
     assert_eq!(app.work("Try again"), [false]);
@@ -485,7 +484,7 @@ fn a_game_that_is_nowhere_goes_back_to_the_shelf(cx: &mut TestAppContext) {
     library
         .start_sync(Store::Steam, ACCOUNT, &listed(3))
         .unwrap();
-    app.receive(Event::Listed(Shelf::read(&library).unwrap()));
+    app.receive(Event::Listed(Contents::read(&library).unwrap()));
     assert_eq!(app.detail(), None);
     assert_eq!(app.focused(), in_menu);
 }
@@ -560,7 +559,7 @@ fn the_focus_goes_to_the_way_back_when_its_button_stops_working(cx: &mut TestApp
     app.press("tab");
     assert_eq!(app.focused().as_deref(), Some("Sync"));
     let library = app.start_sync();
-    app.receive(Event::Listed(Shelf::read(&library).unwrap()));
+    app.receive(Event::Listed(Contents::read(&library).unwrap()));
     assert_eq!(app.work("Sync"), [false]);
     assert_eq!(app.focused().as_deref(), Some("Shelf"));
     app.press("escape");
@@ -608,7 +607,7 @@ fn what_has_the_focus_keeps_it_when_nobody_sees_it(cx: &mut TestAppContext) {
         assert_eq!(app.focused().as_deref(), Some("Game 2, 0 of 2"));
     }
     let mut library = app.start_sync();
-    app.receive(Event::Listed(Shelf::read(&library).unwrap()));
+    app.receive(Event::Listed(Contents::read(&library).unwrap()));
     app.saved(&mut library, &[achievement("0"), unlocked("1")]);
     assert_eq!(app.focused().as_deref(), Some("Game 2, 1 of 2"));
 
@@ -645,7 +644,7 @@ fn the_focus_is_not_lost_in_the_shelf(cx: &mut TestAppContext) {
     library
         .start_sync(Store::Steam, ACCOUNT, &with_playtime(4))
         .unwrap();
-    app.receive(Event::Listed(Shelf::read(&library).unwrap()));
+    app.receive(Event::Listed(Contents::read(&library).unwrap()));
     app.home.update(&mut app.cx, |home, _| {
         home.library = Some(library);
         home.syncing = None;
@@ -664,7 +663,7 @@ fn the_focus_is_not_lost_in_the_shelf(cx: &mut TestAppContext) {
     library
         .start_sync(Store::Steam, ACCOUNT, &with_playtime(4))
         .unwrap();
-    app.receive(Event::Listed(Shelf::read(&library).unwrap()));
+    app.receive(Event::Listed(Contents::read(&library).unwrap()));
     app.home.update(&mut app.cx, |home, _| {
         home.library = Some(library);
         home.syncing = None;
@@ -705,7 +704,7 @@ fn a_new_game_comes_back(cx: &mut TestAppContext, achievements: &[Achievement]) 
     // It is not in the shelf while it waits for its turn.
     let mut library = app.start_sync();
     library.start_sync(Store::Steam, ACCOUNT, &all()).unwrap();
-    app.receive(Event::Listed(Shelf::read(&library).unwrap()));
+    app.receive(Event::Listed(Contents::read(&library).unwrap()));
 
     library
         .finish_game(

@@ -167,6 +167,8 @@ notice-busy = Steam pidió esperar. Continúa en unos minutos.
 notice-left-reopen = Quedaron pendientes la última vez.
 notice-offline-title = Sin internet
 notice-offline = Lo guardado sigue aquí.
+# The same when the app syncs on its own.
+notice-offline-auto = Lo guardado sigue aquí. Se actualiza cuando vuelva.
 notice-key-rejected-title = Steam rechazó tu clave
 notice-key-rejected = Tus juegos siguen aquí, pero no se actualizan.
 notice-key-unreadable-title = No se pudo leer tu clave
@@ -198,10 +200,17 @@ settings-theme = Tema
 theme-light = Claro
 theme-dark = Oscuro
 theme-system = Igual que el sistema
+settings-sync = Sincronización
+settings-auto-sync = Sincronizar automáticamente
+settings-auto-sync-detail = Al abrir la app y cada 30 minutos mientras esté abierta. Una vez al día revisa toda la biblioteca. No interrumpe mientras juegas.
 settings-stores = Tiendas
 store-steam = Steam
 store-connected = Conectada.
 store-not-connected = Sin conectar.
+# The switch of a store, for a screen reader.
+store-use = Usar { $store }
+# What a store says while its switch is off.
+store-off = Apagada. Sus juegos no se actualizan.
 settings-new-key = Clave nueva de Steam
 settings-key-hint = 32 letras y números
 settings-private-next = Cuando lo cambies, vuelve aquí y sincroniza.

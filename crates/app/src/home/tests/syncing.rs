@@ -7,10 +7,11 @@ use completoad_core::steam::Progress;
 use super::{super::sync::Event, *};
 
 impl App {
-    /// The window as it is while a sync works. The work itself does not exist.
+    /// The window as it is while the first sync works. The work itself does not exist.
     pub fn start_syncing(&mut self, done: u32, total: u32) {
         self.home.update(&mut self.cx, |home, cx| {
             home.library = None;
+            home.last_sync.checked_at = None;
             home.stopped = None;
             home.syncing = Some(Syncing::default());
             let progress = Progress {
@@ -55,6 +56,7 @@ fn while_it_works_it_says_how_far_it_is(cx: &mut TestAppContext) {
 fn before_the_list_it_does_not_say_how_many_there_are(cx: &mut TestAppContext) {
     let mut app = App::connected(cx);
     app.home.update(&mut app.cx, |home, cx| {
+        home.last_sync.checked_at = None;
         home.syncing = Some(Syncing::default());
         cx.notify();
     });

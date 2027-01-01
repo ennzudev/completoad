@@ -23,8 +23,8 @@ use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 use completoad_core::{
     covers::Download,
     i18n::{TextId, Texts},
-    library::{Library, SyncState, Theme},
-    steam::Transport,
+    library::{Library, SyncState, Theme, Timestamp},
+    steam::{Key, Profile, Transport},
 };
 use gpui::{
     Context, Entity, FocusHandle, Focusable, KeyBinding, Task, Window, WindowAppearance, actions,
@@ -32,14 +32,16 @@ use gpui::{
 };
 
 pub use menu::MENU_WIDTH;
-pub use view::{Style, accessible, around, button, cup, ring, section_title};
+pub use sync::Cut;
+pub use view::{Style, accessible, around, button, cup, keep_focus, ring, section_title};
 
 use closed::Closed;
 use connect::{Back, Connect};
 use key::{KeyForm, SavedKey};
 use notice::Stopped;
 use search::Searching;
-use sync::Syncing;
+use settings::Switch;
+use sync::{Ended, Syncing};
 
 use crate::{
     colors::Colors,
@@ -90,8 +92,10 @@ pub struct Connection {
     pub transport: Arc<dyn Transport>,
     /// Where the images are. It does not need the key.
     pub covers: Arc<dyn Download>,
-    /// Blocks the thread that calls it.
-    pub sleep: fn(Duration),
+    /// Blocks the thread that calls it, unless the sync is cut.
+    pub sleep: fn(&Cut, Duration),
+    /// What the clock of the system says.
+    pub now: fn() -> Timestamp,
     /// The name of the key in the password store of the system.
     pub credential: String,
 }
@@ -114,13 +118,26 @@ pub struct Home {
     searching: Option<Searching>,
     syncing: Option<Syncing>,
     stopped: Option<Stopped>,
-    /// Whether the person does not want to see that some games are incomplete.
-    incomplete_hidden: bool,
+    /// Whether the app is going to bring the games that are left without anyone asking, so there is
+    /// no need to talk about them.
+    brings_the_rest: bool,
+    /// `None` until the first one ends.
+    ended: Option<Ended>,
+    /// The key that the person wrote while a sync had the library.
+    key_to_check: Option<(Key, Profile)>,
+    /// Whether to sync as soon as the library is free.
+    syncs_next: bool,
+    clock: Task<()>,
+    /// Whether the app syncs without anyone asking.
+    syncs_on_its_own: Switch,
+    /// Whether the app asks Steam for anything.
+    uses_steam: Switch,
     key_form: Option<KeyForm>,
     theme: Theme,
     /// Whether the theme is only for now, because the library did not take it.
     theme_not_saved: bool,
-    saving_theme: Task<()>,
+    /// What the person chose, on its way to the library.
+    saving: Task<()>,
     key_field: Entity<TextField>,
     profile_field: Entity<TextField>,
     /// The one of the form of Settings.
@@ -162,6 +179,9 @@ enum Action {
     SaveKey,
     CloseKeyForm,
     ChooseTheme(Theme),
+    /// Turns on or off that the app syncs on its own.
+    SwitchAutoSync,
+    SwitchSteam,
     GetKey,
     OpenPrivacy,
     /// Asks Steam for everything again.
@@ -198,6 +218,8 @@ impl Action {
             Self::ChooseTheme(Theme::Light) => ("theme-light", TextId::ThemeLight),
             Self::ChooseTheme(Theme::Dark) => ("theme-dark", TextId::ThemeDark),
             Self::ChooseTheme(Theme::System) => ("theme-system", TextId::ThemeSystem),
+            Self::SwitchAutoSync => ("auto-sync", TextId::SettingsAutoSync),
+            Self::SwitchSteam => ("use-steam", TextId::StoreSteam),
             Self::GetKey => ("get-key", TextId::ButtonGetKey),
             Self::OpenPrivacy => ("open-privacy", TextId::ButtonOpenPrivacy),
             Self::Sync => ("sync", TextId::ButtonSync),
@@ -269,11 +291,17 @@ impl Home {
             searching: None,
             syncing: None,
             stopped: None,
-            incomplete_hidden: false,
+            brings_the_rest: false,
+            ended: None,
+            key_to_check: None,
+            syncs_next: false,
+            clock: Task::ready(()),
+            syncs_on_its_own: Switch::new(true),
+            uses_steam: Switch::new(true),
             key_form: None,
             theme: Theme::System,
             theme_not_saved: false,
-            saving_theme: Task::ready(()),
+            saving: Task::ready(()),
             key_field,
             profile_field,
             new_key_field,
@@ -299,13 +327,22 @@ impl Home {
             Ok(Opened {
                 library,
                 contents,
+                syncs_on_its_own,
+                uses_steam,
                 covers,
                 ..
             }) => {
                 self.library = Some(library);
-                self.images.update(cx, |images, _| images.open(covers));
+                self.syncs_on_its_own = Switch::new(syncs_on_its_own);
+                self.uses_steam = Switch::new(uses_steam);
+                self.brings_the_rest = syncs_on_its_own;
+                self.images.update(cx, |images, cx| {
+                    images.use_server(uses_steam, cx);
+                    images.open(covers);
+                });
                 self.has(contents, cx);
                 self.show(Screen::Shelf, window, cx);
+                self.start_clock(window, cx);
                 self.read_key(false, window, cx);
             }
             Err(problem) => {
@@ -379,20 +416,30 @@ impl Home {
 
     /// Whether a button does something now. Some have to wait for the work that has the library.
     fn can_run(&self, action: Action) -> bool {
-        let is_free = self.library.is_some();
+        let is_checking = self.key_form.as_ref().is_some_and(|form| form.checking);
         match action {
             Action::Sync | Action::Continue => {
-                is_free && matches!(self.key, SavedKey::Ready(_) | SavedKey::Unreadable)
+                self.uses_steam.is_on
+                    && self.library.is_some()
+                    && matches!(self.key, SavedKey::Ready(_) | SavedKey::Unreadable)
             }
             Action::OpenConnect | Action::CheckProfile | Action::ChangeKey | Action::SaveKey => {
-                is_free
+                self.can_have_library() && !is_checking
             }
-            Action::CloseKeyForm => !self.key_form.as_ref().is_some_and(|form| form.checking),
+            Action::CloseKeyForm => !is_checking,
             Action::OpenAgain => {
                 matches!(&self.screen, Screen::Closed(closed) if !closed.opening)
             }
             _ => true,
         }
+    }
+
+    /// Whether a button that stops working keeps the focus. Otherwise it goes to the way back, but
+    /// only what the person asks for can move it.
+    fn keeps_focus(&self) -> bool {
+        self.syncing
+            .as_ref()
+            .is_some_and(|syncing| syncing.is_on_its_own)
     }
 
     /// Moves the focus with Tab. A screen with a list knows what goes next even if it is not drawn.
@@ -445,12 +492,15 @@ impl Home {
             Action::SaveKey => self.change_key(window, cx),
             Action::CloseKeyForm => self.close_key_form(window, cx),
             Action::ChooseTheme(theme) => self.choose_theme(theme, cx),
+            Action::SwitchAutoSync => {
+                self.sync_alone(!self.syncs_on_its_own.is_on, window, cx);
+            }
+            Action::SwitchSteam => self.use_steam(!self.uses_steam.is_on, window, cx),
             Action::OpenPrivacy => cx.open_url(settings::PRIVACY_PAGE),
             Action::Sync | Action::Continue => self.sync(action, window, cx),
             Action::Hide => {
-                self.incomplete_hidden = true;
+                self.hide_incomplete(cx);
                 self.recover_focus(window, cx);
-                cx.notify();
             }
             Action::OpenAgain => self.open_again(window, cx),
             Action::OpenFolder => self.open_folder(cx),

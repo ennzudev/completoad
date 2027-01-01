@@ -24,11 +24,16 @@ use crate::{colors::Colors, rows::Move, shelf::ShelfView};
 pub struct FakeServer {
     broken: Mutex<HashMap<String, Downloaded>>,
     asked: Mutex<Vec<String>>,
+    /// What the person turns off while the first image arrives.
+    turns_off: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl Download for FakeServer {
     fn download(&self, picture: &Picture, _: Option<Timestamp>) -> Downloaded {
         self.asked.lock().unwrap().push(picture.path.clone());
+        if let Some(is_used) = self.turns_off.lock().unwrap().take() {
+            is_used.store(false, Ordering::Relaxed);
+        }
         let broken = self.broken.lock().unwrap().get(&picture.path).cloned();
         broken.unwrap_or_else(|| Downloaded::Image(png(20, 30)))
     }
@@ -303,6 +308,35 @@ fn a_cover_that_does_not_arrive_leaves_the_name(cx: &mut TestAppContext) {
     app.try_again();
     assert_eq!(app.games_with_image(), [0, 1, 2, 3, 4]);
     assert_eq!(app.server.asked().len(), 4);
+}
+
+#[gpui::test]
+fn without_the_server_what_is_in_the_folder_is_all_there_is(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let games = shelf_with(folder.path(), 25);
+    let mut app = App::empty(cx, folder);
+    // The others were already waiting for their turn.
+    let is_used = app
+        .images
+        .read_with(&app.cx, |images, _| images.uses_server.clone());
+    *app.server.turns_off.lock().unwrap() = Some(is_used);
+    app.set(games);
+    app.cx.run_until_parked_with_frame();
+    assert_eq!(app.server.asked().len(), 1);
+    let with_image = app.games_with_image();
+    assert_eq!(with_image.len(), 1);
+    app.try_again();
+    app.come_back();
+    assert_eq!(app.server.asked(), Vec::<String>::new());
+    assert_eq!(app.games_with_image(), with_image);
+    let other = (0..25).find(|game| *game != with_image[0]).unwrap();
+    assert_eq!(app.sees(&cover(other)), "name");
+
+    app.images
+        .update(&mut app.cx, |images, cx| images.use_server(true, cx));
+    app.cx.run_until_parked_with_frame();
+    assert_eq!(app.server.asked().len(), 24);
+    assert_eq!(app.games_with_image().len(), 25);
 }
 
 #[gpui::test]

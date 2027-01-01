@@ -129,6 +129,7 @@ impl Home {
 
     fn sync_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (label, action) = match self.key {
+            _ if !self.uses_steam.is_on => (TextId::MenuConnectStore, Action::ShowSettings),
             _ if self.syncing.is_some() => (TextId::MenuSyncing, Action::Sync),
             SavedKey::Missing => (TextId::MenuConnectStore, Action::ShowSettings),
             _ => (TextId::ButtonSync, Action::Sync),
@@ -169,7 +170,8 @@ impl Home {
             Use::Search => dark().muted,
             Use::Free | Use::Off => dark().text,
         };
-        let turns = self.syncing.is_some() && matches!(icon, Icon::Sync);
+        let is_syncing = self.syncing.is_some() && self.uses_steam.is_on;
+        let turns = is_syncing && matches!(icon, Icon::Sync);
         let icon = brand::icon(icon, color).when(turns, |icon| {
             icon.with_timed_transformation(
                 TimedTransformation::rotation(TURN, Transformation::default()).with_max_fps(30.),
@@ -205,12 +207,18 @@ impl Home {
                 Use::Free => button.hover(|button| button.bg(dark().hover)),
                 Use::Off => button.aria_disabled(true),
             })
+            .when(
+                !matches!(use_now, Use::Off) || self.keeps_focus(),
+                |button| {
+                    button
+                        .focusable()
+                        .focus_visible(|button| button.shadow(around))
+                },
+            )
             .when(!matches!(use_now, Use::Off), |button| {
                 button
-                    .focusable()
                     .tab_stop(true)
                     .cursor_pointer()
-                    .focus_visible(|button| button.shadow(around))
                     .on_click(cx.listener(move |home, _, window, cx| home.run(action, window, cx)))
             })
     }
@@ -303,13 +311,16 @@ impl Home {
             .rounded(px(7.))
             .child(label)
             .when(!is_on, |button| button.aria_disabled(true).opacity(0.55))
-            .when(is_on, |button| {
+            .when(is_on || self.keeps_focus(), |button| {
                 button
                     .focusable()
+                    .focus_visible(|button| button.shadow(ring(dark().notice, dark().text)))
+            })
+            .when(is_on, |button| {
+                button
                     .tab_stop(true)
                     .cursor_pointer()
                     .hover(|button| button.opacity(0.9))
-                    .focus_visible(|button| button.shadow(ring(dark().notice, dark().text)))
                     .on_click(cx.listener(move |home, _, window, cx| home.run(action, window, cx)))
             })
     }

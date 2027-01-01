@@ -263,6 +263,7 @@ text_ids! {
     NoticeLeftReopen => "notice-left-reopen",
     NoticeOfflineTitle => "notice-offline-title",
     NoticeOffline => "notice-offline",
+    NoticeOfflineAuto => "notice-offline-auto",
     NoticeKeyRejectedTitle => "notice-key-rejected-title",
     NoticeKeyRejected => "notice-key-rejected",
     NoticeKeyUnreadableTitle => "notice-key-unreadable-title",
@@ -284,8 +285,13 @@ text_ids! {
     ThemeLight => "theme-light",
     ThemeDark => "theme-dark",
     ThemeSystem => "theme-system",
+    SettingsSync => "settings-sync",
+    SettingsAutoSync => "settings-auto-sync",
+    SettingsAutoSyncDetail => "settings-auto-sync-detail",
     SettingsStores => "settings-stores",
     StoreSteam => "store-steam",
+    StoreUse { store: String } => "store-use",
+    StoreOff => "store-off",
     StoreConnected => "store-connected",
     StoreNotConnected => "store-not-connected",
     SettingsNewKey => "settings-new-key",
@@ -411,7 +417,7 @@ fn load(language: &Language) -> Result<FluentBundle<FluentResource>, String> {
         .map_err(|error| format!("`{}` is not a language tag: {error}", language.tag))?;
     let mut bundle = FluentBundle::new(vec![tag]);
     // The variables are all numbers and times, so they need no marks to keep them apart from text
-    // that is written in the other direction. The only name goes to a screen reader, which has no
+    // that is written in the other direction. The names only go to a screen reader, which has no
     // direction.
     bundle.set_use_isolating(false);
     (language.write_numbers)(&mut bundle);

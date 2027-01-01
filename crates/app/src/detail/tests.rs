@@ -78,7 +78,7 @@ impl App {
                 cx,
             )
         });
-        view.update(cx, |view, _| view.allow_sync(true));
+        view.update(cx, |view, _| view.allow_sync(true, false));
         let root = view.clone();
         let (_, cx) = cx.add_window_view(|_, _| Root(root));
         let mut app = Self {
@@ -1164,7 +1164,7 @@ fn a_sync_starts_from_here_only_if_it_can(cx: &mut TestAppContext) {
     assert_eq!(asked.take(), 1);
 
     app.view.update(&mut app.cx, |view, cx| {
-        view.allow_sync(false);
+        view.allow_sync(false, false);
         cx.notify();
     });
     app.click("detail-sync");

@@ -20,7 +20,7 @@ use crate::{
     brand::{self, Icon},
     colors::Colors,
     covers::{Place, Shown},
-    home::{MENU_WIDTH, Style, accessible, around, button, cup, ring, section_title},
+    home::{MENU_WIDTH, Style, accessible, around, button, cup, keep_focus, ring, section_title},
     scrollbar::scrollbar,
     shelf::{no_cover, progress_bar},
     title_bar,
@@ -411,9 +411,11 @@ impl DetailView {
     ) -> Stateful<Div> {
         let is_on = self.takes_focus(&stop);
         let label = self.texts.get(label);
-        let button = button(id, label, Style::Main, is_on, &Colors::of(cx));
+        let colors = Colors::of(cx);
+        let button = button(id, label, Style::Main, is_on, &colors);
         match self.handles.get(&stop) {
             Some(handle) if is_on => button.track_focus(handle),
+            Some(handle) if self.keeps_focus => keep_focus(button.track_focus(handle), &colors),
             _ => button,
         }
     }

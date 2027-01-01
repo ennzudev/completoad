@@ -39,6 +39,8 @@ pub struct Opened {
     pub library: Library,
     pub contents: Contents,
     pub theme: Theme,
+    pub syncs_on_its_own: bool,
+    pub uses_steam: bool,
     pub covers: Arc<Covers>,
 }
 
@@ -93,6 +95,8 @@ fn open(folder: Option<&Path>) -> Result<Opened, Box<dyn Error>> {
     let contents = Contents::read(&library)?;
     Ok(Opened {
         theme: library.theme()?,
+        syncs_on_its_own: library.syncs_on_its_own()?,
+        uses_steam: library.uses(Store::Steam)?,
         library,
         contents,
         covers: Arc::new(Covers::open(folder)),
@@ -102,7 +106,7 @@ fn open(folder: Option<&Path>) -> Result<Opened, Box<dyn Error>> {
 /// The library could not be read. Why is already in the log.
 pub struct Unreadable;
 
-/// Reads a game through another connection, for the same reason as in [`save_theme`]. There is none
+/// Reads a game through another connection, for the same reason as in [`save`]. There is none
 /// if the library does not have it and no sync has it left.
 pub fn read_detail(
     folder: Option<&Path>,
@@ -133,10 +137,13 @@ pub fn read_search(folder: Option<&Path>) -> Result<Search, Unreadable> {
     })
 }
 
-/// Saves the colors of the app through another connection, because the library can be with a sync,
-/// which would take a long time to give it back.
-pub fn save_theme(folder: &Path, theme: Theme) -> Result<(), library::Error> {
-    Library::open(&folder.join(LIBRARY_FILE))?.save_theme(theme)
+/// Saves something through another connection, because the library can be with a sync, which would
+/// take a long time to give it back.
+pub fn save(
+    folder: &Path,
+    save: impl FnOnce(&mut Library) -> Result<(), library::Error>,
+) -> Result<(), library::Error> {
+    save(&mut Library::open(&folder.join(LIBRARY_FILE))?)
 }
 
 #[cfg(test)]
