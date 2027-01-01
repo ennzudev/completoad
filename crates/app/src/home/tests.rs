@@ -3,6 +3,7 @@
 
 mod game;
 mod notices;
+mod search;
 mod settings;
 mod syncing;
 
@@ -33,6 +34,8 @@ const CREDENTIAL: &str = "a name for the tests";
 struct FakeSteam {
     answers: Mutex<HashMap<String, Result<Response, Failure>>>,
     calls: Mutex<Vec<String>>,
+    /// The images that were downloaded.
+    images: Mutex<Vec<String>>,
 }
 
 impl Transport for FakeSteam {
@@ -57,6 +60,7 @@ impl Download for FakeSteam {
             picture.path.ends_with(".png"),
             "nobody expected {picture:?}"
         );
+        self.images.lock().unwrap().push(picture.path.clone());
         Some(crate::covers::tests::png(20, 30))
     }
 }
@@ -297,6 +301,7 @@ fn open_in(
 ) -> (Entity<Home>, VisualTestContext) {
     cx.update(|cx| {
         cx.bind_keys(key_bindings());
+        cx.bind_keys(crate::search::key_bindings());
         cx.bind_keys(text_field::key_bindings());
     });
     let connection = Connection {
@@ -486,7 +491,7 @@ fn connecting_saves_the_key_and_brings_the_games(cx: &mut TestAppContext) {
     app.click("connect");
 
     app.sees(&BOTH_GAMES);
-    assert_eq!(app.buttons(), ["Shelf", "Sync", "Settings"]);
+    assert_eq!(app.buttons(), ["Search", "Shelf", "Sync", "Settings"]);
     app.does_not_see(&["Error", CONNECT]);
     let saved = Some((ACCOUNT.to_owned(), KEY.to_owned()));
     assert_eq!(app.saved_key(), saved);
@@ -553,9 +558,9 @@ fn everything_works_with_the_keyboard(cx: &mut TestAppContext) {
     app.cx.simulate_keystrokes("enter");
     app.sees(&BOTH_GAMES);
 
-    // Shelf, Sync.
+    // Search, Shelf, Sync.
     app.steam.calls();
-    app.cx.simulate_keystrokes("tab tab enter");
+    app.cx.simulate_keystrokes("tab tab tab enter");
     app.sees(&BOTH_GAMES);
     assert_eq!(app.steam.calls()[0], "GetOwnedGames");
 }

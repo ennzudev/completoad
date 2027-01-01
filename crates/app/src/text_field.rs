@@ -6,11 +6,12 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, ClipboardKind, ContentMask, Context, CursorStyle, ElementId,
+    App, Bounds, ClipboardItem, ClipboardKind, ContentMask, Context, CursorStyle, Div, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
     GlobalElementId, InspectorElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ShapedLine, SharedString, Style, TextAlign,
-    TextRun, UTF16Selection, Window, actions, div, fill, point, prelude::*, px, relative, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ShapedLine, SharedString, Stateful, Style,
+    TextAlign, TextRun, UTF16Selection, Window, actions, div, fill, point, prelude::FluentBuilder,
+    prelude::*, px, relative, size,
 };
 
 use crate::{colors::Colors, home::ring};
@@ -55,6 +56,8 @@ macro_rules! shortcut {
     };
 }
 
+pub(crate) use shortcut;
+
 pub fn key_bindings() -> impl IntoIterator<Item = KeyBinding> {
     let context = Some(KEY_CONTEXT);
     [
@@ -96,8 +99,19 @@ pub struct TextField {
     reversed: bool,
     /// What an input method is still writing.
     marked: Option<Range<usize>>,
+    left_behind: Option<LeftBehind>,
     selecting: bool,
     painted: Option<Painted>,
+}
+
+/// What an input method was writing when the person moved the cursor. For the field it is over, but
+/// Windows goes on until it is asked to stop, and then says all of it once more. On the other
+/// systems GPUI ends it before a click arrives, so this is not needed.
+struct LeftBehind {
+    /// What the system has not said for the last time. Empty once it has.
+    text: String,
+    /// Whether a frame has asked the system to stop. What it says next is the end of this.
+    is_ending: bool,
 }
 
 /// The person changed the text.
@@ -128,6 +142,7 @@ impl TextField {
             selection: 0..0,
             reversed: false,
             marked: None,
+            left_behind: None,
             selecting: false,
             painted: None,
         }
@@ -147,6 +162,15 @@ impl TextField {
             height: px(34.),
             on_panel: true,
             ..self
+        }
+    }
+
+    /// The one of the search, which is drawn with [`Self::with_results`].
+    pub fn in_search(hint: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+        let hint = hint.into();
+        Self {
+            hint: Some(hint.clone()),
+            ..Self::new(hint, cx)
         }
     }
 
@@ -225,6 +249,7 @@ impl TextField {
     }
 
     fn move_to(&mut self, position: usize, window: &Window, cx: &mut Context<Self>) {
+        self.leave_marked();
         self.selection = position..position;
         self.reversed = false;
         window.notify_text_selection_changed(&self.focus_handle);
@@ -233,6 +258,22 @@ impl TextField {
 
     /// Moves the cursor and leaves the other end of the selection where it is.
     fn select_to(&mut self, position: usize, window: &Window, cx: &mut Context<Self>) {
+        self.leave_marked();
+        self.extend_to(position, window, cx);
+    }
+
+    /// Leaves what an input method was writing where it is, as it is.
+    fn leave_marked(&mut self) {
+        if let Some(marked) = self.marked.take() {
+            self.left_behind = Some(LeftBehind {
+                text: self.text[marked].to_owned(),
+                is_ending: false,
+            });
+        }
+    }
+
+    /// The same as [`Self::select_to`], but what an input method was writing is not over.
+    fn extend_to(&mut self, position: usize, window: &Window, cx: &mut Context<Self>) {
         let fixed = if self.reversed {
             self.selection.end
         } else {
@@ -245,7 +286,7 @@ impl TextField {
     }
 
     fn replace_selection(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.replace_text_in_range(None, text, window, cx);
+        self.write(None, text, window, cx);
     }
 
     fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
@@ -297,14 +338,14 @@ impl TextField {
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
         if self.selection.is_empty() {
-            self.select_to(self.before(self.cursor()), window, cx);
+            self.extend_to(self.before(self.cursor()), window, cx);
         }
         self.replace_selection("", window, cx);
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
         if self.selection.is_empty() {
-            self.select_to(self.after(self.cursor()), window, cx);
+            self.extend_to(self.after(self.cursor()), window, cx);
         }
         self.replace_selection("", window, cx);
     }
@@ -374,6 +415,27 @@ impl TextField {
         })
     }
 
+    /// Writes in a place, or else where an input method was writing, or else in the selection.
+    fn write(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let range = range
+            .or_else(|| self.marked.take())
+            .unwrap_or_else(|| self.selection.clone());
+        self.text.replace_range(range.clone(), text);
+        let end = range.start + text.len();
+        self.marked = None;
+        self.selection = end..end;
+        self.reversed = false;
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.emit(Edited);
+        cx.notify();
+    }
+
     fn to_utf16(&self, range: &Range<usize>) -> Range<usize> {
         let position = |end: usize| self.text[..end].encode_utf16().count();
         position(range.start)..position(range.end)
@@ -441,18 +503,25 @@ impl EntityInputHandler for TextField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = range
-            .map(|range| self.utf16_to_text(&range))
-            .or_else(|| self.marked.take())
-            .unwrap_or_else(|| self.selection.clone());
-        self.text.replace_range(range.clone(), text);
-        let end = range.start + text.len();
-        self.marked = None;
-        self.selection = end..end;
-        self.reversed = false;
-        window.notify_text_input_changed(&self.focus_handle);
-        cx.emit(Edited);
-        cx.notify();
+        let mut text = text;
+        if range.is_none()
+            && let Some(left) = &mut self.left_behind
+        {
+            let new = match text.strip_prefix(&*left.text) {
+                Some(new) => new,
+                // It can say it in another way, such as "nihao" for "ni'hao", or leave it out.
+                None if left.is_ending => "",
+                None if text.is_empty() => return,
+                None => text,
+            };
+            left.text.clear();
+            if new.is_empty() {
+                return;
+            }
+            text = new;
+        }
+        let range = range.map(|range| self.utf16_to_text(&range));
+        self.write(range, text, window, cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -463,7 +532,12 @@ impl EntityInputHandler for TextField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.replace_text_in_range(range, text, window, cx);
+        if range.is_none() && self.left_behind.is_some() {
+            // It will say all of it once more when it ends.
+            return;
+        }
+        let range = range.map(|range| self.utf16_to_text(&range));
+        self.write(range, text, window, cx);
         let end = self.selection.end;
         let start = end - text.len();
         if !text.is_empty() {
@@ -475,6 +549,11 @@ impl EntityInputHandler for TextField {
             let selected = self.utf16_to_text(&(before + selected.start..before + selected.end));
             self.selection = selected.start.min(end)..selected.end.min(end);
         }
+    }
+
+    /// Windows ends what it is writing when this says no after a frame.
+    fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        self.left_behind.is_none()
     }
 
     fn bounds_for_range(
@@ -627,8 +706,111 @@ impl Element for Line {
                 ));
             }
         });
-        self.field
-            .update(cx, |field, _| field.painted = Some(painted));
+        self.field.update(cx, |field, _| {
+            field.painted = Some(painted);
+            field.left_behind = match field.left_behind.take() {
+                Some(left) if !left.is_ending => {
+                    // The next one says that it accepts text again.
+                    window.request_animation_frame();
+                    Some(LeftBehind {
+                        is_ending: true,
+                        ..left
+                    })
+                }
+                _ => None,
+            };
+        });
+    }
+}
+
+impl TextField {
+    /// What the keyboard and a screen reader know about it.
+    fn keys(&self, role: Role, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id("text-field")
+            .role(role)
+            .aria_label(self.label.clone())
+            .aria_value(self.shown())
+            .when_some(self.hint.clone(), |field, hint| {
+                field.aria_placeholder(hint)
+            })
+            .aria_disabled(!self.enabled)
+            .when(self.enabled, |field| {
+                field
+                    .key_context(KEY_CONTEXT)
+                    .track_focus(&self.focus_handle)
+                    .on_action(cx.listener(Self::backspace))
+                    .on_action(cx.listener(Self::delete))
+                    .on_action(cx.listener(Self::left))
+                    .on_action(cx.listener(Self::right))
+                    .on_action(cx.listener(Self::start))
+                    .on_action(cx.listener(Self::end))
+                    .on_action(cx.listener(Self::select_left))
+                    .on_action(cx.listener(Self::select_right))
+                    .on_action(cx.listener(Self::select_start))
+                    .on_action(cx.listener(Self::select_end))
+                    .on_action(cx.listener(Self::select_all))
+                    .on_action(cx.listener(Self::copy))
+                    .on_action(cx.listener(Self::cut))
+                    .on_action(cx.listener(Self::paste))
+            })
+    }
+
+    /// Puts the text in a box, where the mouse moves the cursor.
+    fn write_in<E: InteractiveElement + ParentElement + Styled + FluentBuilder>(
+        &self,
+        place: E,
+        cx: &mut Context<Self>,
+    ) -> E {
+        let colors = Colors::of(cx);
+        let hint = self.hint.clone().filter(|_| self.text.is_empty());
+        place
+            .flex()
+            .items_center()
+            .w_full()
+            .relative()
+            .children(hint.map(|hint| {
+                div()
+                    .absolute()
+                    .pl(px(1.))
+                    .text_color(colors.muted)
+                    .child(hint)
+            }))
+            .child(Line { field: cx.entity() })
+            .when(!self.enabled, |field| field.text_color(colors.muted))
+            .when(self.enabled, |field| {
+                field
+                    .cursor(CursorStyle::IBeam)
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+                    .on_mouse_move(cx.listener(Self::on_mouse_move))
+            })
+    }
+
+    /// The field of the search, and what it finds below. A screen reader only says which one is
+    /// chosen if it is inside of what has the focus.
+    pub fn with_results(
+        &self,
+        results: Option<impl IntoElement>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let line = if self.text.is_empty() {
+            gpui::rgba(0)
+        } else {
+            Colors::of(cx).line
+        };
+        let field = div()
+            .h(px(58.))
+            .px(px(20.))
+            .border_b_1()
+            .border_color(line)
+            .text_size(px(18.));
+        let field = self.write_in(field, cx);
+        self.keys(Role::EditableComboBox, cx)
+            .aria_expanded(results.is_some())
+            .child(field)
+            .children(results)
     }
 }
 
@@ -645,23 +827,12 @@ impl Render for TextField {
         } else {
             colors.line
         };
-        div()
-            .id("text-field")
-            .role(if self.secret {
-                Role::PasswordInput
-            } else {
-                Role::TextInput
-            })
-            .aria_label(self.label.clone())
-            .aria_value(self.shown())
-            .when_some(self.hint.clone(), |field, hint| {
-                field.aria_placeholder(hint)
-            })
-            .aria_disabled(!self.enabled)
-            .flex()
-            .items_center()
-            .w_full()
-            .relative()
+        let role = if self.secret {
+            Role::PasswordInput
+        } else {
+            Role::TextInput
+        };
+        self.write_in(self.keys(role, cx), cx)
             .h(self.height)
             .px(px(12.))
             .border_1()
@@ -670,43 +841,6 @@ impl Render for TextField {
             .bg(colors.background)
             .when(self.on_panel && is_focused, |field| {
                 field.shadow(ring(colors.panel, colors.text))
-            })
-            .children(
-                (self.hint.clone())
-                    .filter(|_| self.text.is_empty())
-                    .map(|hint| {
-                        div()
-                            .absolute()
-                            .pl(px(1.))
-                            .text_color(colors.muted)
-                            .child(hint)
-                    }),
-            )
-            .child(Line { field: cx.entity() })
-            .when(!self.enabled, |field| field.text_color(colors.muted))
-            .when(self.enabled, |field| {
-                field
-                    .key_context(KEY_CONTEXT)
-                    .track_focus(&self.focus_handle)
-                    .cursor(CursorStyle::IBeam)
-                    .on_action(cx.listener(Self::backspace))
-                    .on_action(cx.listener(Self::delete))
-                    .on_action(cx.listener(Self::left))
-                    .on_action(cx.listener(Self::right))
-                    .on_action(cx.listener(Self::start))
-                    .on_action(cx.listener(Self::end))
-                    .on_action(cx.listener(Self::select_left))
-                    .on_action(cx.listener(Self::select_right))
-                    .on_action(cx.listener(Self::select_start))
-                    .on_action(cx.listener(Self::select_end))
-                    .on_action(cx.listener(Self::select_all))
-                    .on_action(cx.listener(Self::copy))
-                    .on_action(cx.listener(Self::cut))
-                    .on_action(cx.listener(Self::paste))
-                    .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-                    .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-                    .on_mouse_move(cx.listener(Self::on_mouse_move))
             })
     }
 }
@@ -927,6 +1061,199 @@ mod tests {
             assert_eq!(field.text(), "a🐸蚊z");
             assert_eq!(field.marked_text_range(window, cx), None);
         });
+    }
+
+    /// A field where an input method is writing "か" between "a" and "z", and where the places before
+    /// and after the "a" are.
+    fn writing_in_the_middle(
+        cx: &mut TestAppContext,
+    ) -> (Entity<TextField>, VisualTestContext, [Point<Pixels>; 2]) {
+        let (field, mut cx) = field(false, cx);
+        cx.simulate_input("az");
+        cx.simulate_keystrokes("left");
+        field.update_in(&mut cx, |field, window, cx| {
+            field.replace_and_mark_text_in_range(None, "か", Some(1..1), window, cx);
+        });
+        cx.run_until_parked_with_frame();
+        let places = field.read_with(&cx, |field, _| {
+            let painted = field.painted.as_ref().expect("the field was painted");
+            [0, 1].map(|position| {
+                painted.bounds.origin + point(painted.line.x_for_index(position), px(5.))
+            })
+        });
+        (field, cx, places)
+    }
+
+    /// Something that moves the cursor while an input method writes.
+    #[derive(Clone, Copy, Debug)]
+    enum Moves {
+        Click,
+        Drag,
+        ShiftClick,
+        Key(&'static str),
+    }
+
+    impl Moves {
+        fn all() -> [(Self, &'static str); 7] {
+            // What there is after writing "x".
+            [
+                (Self::Click, "xaかz"),
+                (Self::Drag, "xかz"),
+                (Self::ShiftClick, "xz"),
+                (Self::Key("left"), "axかz"),
+                (Self::Key("home"), "xaかz"),
+                (Self::Key("end"), "aかzx"),
+                (Self::Key("shift-left"), "axz"),
+            ]
+        }
+
+        /// Up to when it moves the cursor for the first time.
+        fn start(self, [start, _]: [Point<Pixels>; 2], cx: &mut VisualTestContext) {
+            let modifiers = match self {
+                Self::Key(key) => return cx.simulate_keystrokes(key),
+                Self::ShiftClick => Modifiers::shift(),
+                Self::Click | Self::Drag => Modifiers::default(),
+            };
+            cx.simulate_mouse_down(start, MouseButton::Left, modifiers);
+        }
+
+        fn finish(self, [start, after_a]: [Point<Pixels>; 2], cx: &mut VisualTestContext) {
+            let end = match self {
+                Self::Key(_) => return,
+                Self::Click | Self::ShiftClick => start,
+                Self::Drag => after_a,
+            };
+            cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        }
+    }
+
+    /// What the system says while it ends what it was writing. It always says all of it.
+    #[derive(Clone, Copy, Debug)]
+    enum Last {
+        Nothing,
+        /// It says it as it is.
+        Same,
+        /// It says that there is nothing left.
+        Empty,
+        SameAndEmpty,
+    }
+
+    fn end_writing(last: Last, all: &str, field: &Entity<TextField>, cx: &mut VisualTestContext) {
+        field.update_in(cx, |field, window, cx| {
+            if let Last::Same | Last::SameAndEmpty = last {
+                field.replace_text_in_range(None, all, window, cx);
+            }
+            if let Last::Empty | Last::SameAndEmpty = last {
+                field.replace_and_mark_text_in_range(None, "", None, window, cx);
+                field.replace_text_in_range(None, "", window, cx);
+            }
+        });
+    }
+
+    /// Whether a frame asked the system to end what it was writing.
+    fn is_ending(field: &Entity<TextField>, cx: &VisualTestContext) -> bool {
+        field.read_with(cx, |field, _| {
+            let left = field.left_behind.as_ref();
+            left.is_some_and(|left| left.is_ending)
+        })
+    }
+
+    #[gpui::test]
+    fn moving_the_cursor_leaves_what_an_input_method_was_writing(cx: &mut TestAppContext) {
+        for (moves, expected) in Moves::all() {
+            for last in [Last::Same, Last::Empty, Last::SameAndEmpty] {
+                let (field, mut cx, places) = writing_in_the_middle(cx);
+                moves.start(places, &mut cx);
+                assert_eq!(text(&field, &cx), "aかz", "{moves:?}");
+                field.update_in(&mut cx, |field, window, cx| {
+                    assert_eq!(field.marked_text_range(window, cx), None, "{moves:?}");
+                });
+                // A key already draws one.
+                if !is_ending(&field, &cx) {
+                    cx.run_frame();
+                }
+                assert!(is_ending(&field, &cx), "{moves:?}");
+                end_writing(last, "か", &field, &mut cx);
+                moves.finish(places, &mut cx);
+                assert_eq!(text(&field, &cx), "aかz", "{moves:?}, {last:?}");
+                cx.simulate_input("x");
+                assert_eq!(text(&field, &cx), expected, "{moves:?}, {last:?}");
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn what_arrives_before_the_next_frame_goes_where_the_cursor_is(cx: &mut TestAppContext) {
+        // A key can end what was written before the system is asked to.
+        for last in [Last::Nothing, Last::Same, Last::SameAndEmpty] {
+            let (field, mut cx, places) = writing_in_the_middle(cx);
+            Moves::Click.start(places, &mut cx);
+            end_writing(last, "か", &field, &mut cx);
+            field.update_in(&mut cx, |field, window, cx| {
+                field.replace_text_in_range(None, "x", window, cx);
+            });
+            assert_eq!(text(&field, &cx), "xaかz", "{last:?}");
+        }
+    }
+
+    /// Draws one frame, and says whether the system can write in the field after it.
+    fn accepts_after_a_frame(field: &Entity<TextField>, cx: &mut VisualTestContext) -> bool {
+        cx.run_frame();
+        field.update_in(cx, |field, window, cx| field.accepts_text_input(window, cx))
+    }
+
+    #[gpui::test]
+    fn the_system_is_asked_to_end_what_it_was_writing(cx: &mut TestAppContext) {
+        for (last, all, expected) in [
+            (Last::Nothing, "か", "xaかz"),
+            (Last::Empty, "か", "xaかz"),
+            (Last::SameAndEmpty, "か", "xaかz"),
+            // The person wrote more before the frame.
+            (Last::Same, "かk", "kxaかz"),
+            // It says the same in another way.
+            (Last::Same, "蚊", "xaかz"),
+        ] {
+            let (field, mut cx, places) = writing_in_the_middle(cx);
+            Moves::Click.start(places, &mut cx);
+            field.update_in(&mut cx, |field, window, cx| {
+                field.replace_and_mark_text_in_range(None, all, None, window, cx);
+            });
+            assert_eq!(text(&field, &cx), "aかz", "{all}");
+
+            assert!(!accepts_after_a_frame(&field, &mut cx), "{all}");
+            end_writing(last, all, &field, &mut cx);
+            assert!(accepts_after_a_frame(&field, &mut cx), "{all}");
+            cx.simulate_input("x");
+            assert_eq!(text(&field, &cx), expected, "{all}");
+
+            // The next time, the same text is new.
+            field.update_in(&mut cx, |field, window, cx| {
+                field.replace_and_mark_text_in_range(None, "か", None, window, cx);
+                field.replace_text_in_range(None, "か", window, cx);
+            });
+            let expected = expected.replacen('x', "xか", 1);
+            assert_eq!(text(&field, &cx), expected, "{all}");
+        }
+    }
+
+    #[gpui::test]
+    fn what_is_selected_after_leaving_an_input_method_can_be_deleted(cx: &mut TestAppContext) {
+        let (field, mut cx, places) = writing_in_the_middle(cx);
+        Moves::ShiftClick.start(places, &mut cx);
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(text(&field, &cx), "z");
+    }
+
+    #[gpui::test]
+    fn deleting_while_an_input_method_writes_deletes_what_it_was_writing(cx: &mut TestAppContext) {
+        for key in ["backspace", "delete"] {
+            let (field, mut cx, _) = writing_in_the_middle(cx);
+            cx.simulate_keystrokes(key);
+            assert_eq!(text(&field, &cx), "az", "{key}");
+            cx.simulate_input("x");
+            assert_eq!(text(&field, &cx), "axz", "{key}");
+        }
     }
 
     #[gpui::test]

@@ -561,6 +561,28 @@ impl Library {
     pub fn achievements(&self, game: GameId) -> Result<Vec<Achievement>, Error> {
         Ok(achievements(&self.connection, game)?)
     }
+
+    /// The achievements of every game, as in [`Library::achievements`]. It is many times faster than
+    /// asking for the ones of each game.
+    pub(crate) fn all_achievements(&self) -> Result<Vec<(GameId, Achievement)>, Error> {
+        let mut statement = self.connection.prepare(&select_achievements("true"))?;
+        let all = statement.query_map([], |row| {
+            Ok((GameId(row.get("game_id")?), achievement(row)?))
+        })?;
+        Ok(all.collect::<Result<_, _>>()?)
+    }
+
+    /// Reads several things as they are at the same moment, even if another connection saves
+    /// something meanwhile. That one waits until this ends.
+    pub(crate) fn at_one_moment<T>(
+        &self,
+        read: impl FnOnce(&Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        // It is not like the others, which wait for their turn to write.
+        let deferred = TransactionBehavior::Deferred;
+        let _transaction = Transaction::new_unchecked(&self.connection, deferred)?;
+        read(self)
+    }
 }
 
 /// Runs the migrations a library is missing. If one fails, the library stays in the version before
@@ -802,29 +824,36 @@ fn save_achievements(
 
 fn achievements(connection: &Connection, game: GameId) -> rusqlite::Result<Vec<Achievement>> {
     connection
-        .prepare(
-            "SELECT store_id, name, description, icon, secret, rarity, unlocked, unlocked_at
-             FROM achievements
-             WHERE game_id = ?1 AND (unlocked OR NOT removed) ORDER BY id",
-        )?
-        .query_map([game.0], |row| {
-            Ok(Achievement {
-                store_id: row.get("store_id")?,
-                name: row.get("name")?,
-                description: row.get("description")?,
-                icon: row.get("icon")?,
-                secret: row.get("secret")?,
-                rarity: row.get("rarity")?,
-                progress: if row.get("unlocked")? {
-                    Progress::Unlocked {
-                        at: row.get::<_, Option<_>>("unlocked_at")?.map(Timestamp),
-                    }
-                } else {
-                    Progress::Pending
-                },
-            })
-        })?
+        .prepare(&select_achievements("game_id = ?1"))?
+        .query_map([game.0], achievement)?
         .collect()
+}
+
+/// Of the ones that the store removed, it only has the unlocked ones.
+fn select_achievements(condition: &str) -> String {
+    format!(
+        "SELECT game_id, store_id, name, description, icon, secret, rarity, unlocked, unlocked_at
+         FROM achievements
+         WHERE {condition} AND (unlocked OR NOT removed) ORDER BY id"
+    )
+}
+
+fn achievement(row: &Row<'_>) -> rusqlite::Result<Achievement> {
+    Ok(Achievement {
+        store_id: row.get("store_id")?,
+        name: row.get("name")?,
+        description: row.get("description")?,
+        icon: row.get("icon")?,
+        secret: row.get("secret")?,
+        rarity: row.get("rarity")?,
+        progress: if row.get("unlocked")? {
+            Progress::Unlocked {
+                at: row.get::<_, Option<_>>("unlocked_at")?.map(Timestamp),
+            }
+        } else {
+            Progress::Pending
+        },
+    })
 }
 
 fn medal(connection: &Connection, game: GameId) -> rusqlite::Result<Option<Medal>> {
@@ -855,7 +884,7 @@ fn save_medal(connection: &Connection, game: GameId, medal: Medal) -> rusqlite::
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::{path::PathBuf, sync::mpsc, thread, time::Duration};
 
     use tempfile::TempDir;
 
@@ -936,5 +965,34 @@ mod tests {
             .connection
             .execute("UPDATE games SET test = 'new'", [])
             .expect_err("the column was not added");
+    }
+
+    #[test]
+    fn what_is_read_at_one_moment_does_not_change() {
+        let folder = tempfile::tempdir().unwrap();
+        let (file, before) = library(&folder);
+        let library = Library::open(&file).unwrap();
+        let mut other = Library::open(&file).unwrap();
+
+        let (saved, wait) = mpsc::channel();
+        let mut saving = None;
+        let (first, second) = library
+            .at_one_moment(|library| {
+                let first = library.games()?;
+                saving = Some(thread::spawn(move || {
+                    other.save_game(Store::Steam, "20", "Lake").unwrap();
+                    // Nobody listens if it had to wait.
+                    let _ = saved.send(());
+                }));
+                // It is enough to save a game when nothing stops it.
+                let _ = wait.recv_timeout(Duration::from_millis(300));
+                Ok((first, library.games()?))
+            })
+            .unwrap();
+        assert_eq!((&first, &second), (&before, &before));
+
+        // It only had to wait.
+        saving.unwrap().join().unwrap();
+        assert_eq!(library.games().unwrap().len(), 2);
     }
 }

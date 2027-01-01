@@ -20,6 +20,8 @@ futures = "0.3"
 # idle and this commit uses 1.2%. Measure again before moving it, and move both together.
 gpui = { git = "https://github.com/zed-industries/gpui", rev = "8033604e6b36262fd4548998ff5d0091d824ff37" }
 gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "8033604e6b36262fd4548998ff5d0091d824ff37" }
+# GPUI already builds this version. It only takes the accents of a name apart from its letters.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 # GPUI already builds this version. It only reads covers and icons.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # GPUI already builds this version.

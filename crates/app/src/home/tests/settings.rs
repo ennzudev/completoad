@@ -154,7 +154,7 @@ fn how_to_make_the_profile_public_goes_before_the_form(cx: &mut TestAppContext) 
     app.sees(&["Once you change it, come back here and sync.", FORM]);
     assert_eq!(app.new_key(), "abc");
     assert_eq!(
-        app.buttons()[4..],
+        app.buttons()[5..],
         [
             "Change key",
             "Sync",

@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 
 use crate::{
-    library::{Error, Game, Library, ListedGame, Store},
+    library::{Error, Game, GameId, Library, ListedGame, Store},
     steam::Finished,
 };
 
@@ -141,6 +141,15 @@ impl Shelf {
             })
             .filter(|section| !section.games.is_empty())
             .collect()
+    }
+
+    /// Every game once, with its id if it is saved.
+    pub(crate) fn games(&self) -> impl Iterator<Item = (Option<GameId>, ShelfGame)> {
+        let saved = self.games.iter();
+        let saved = saved.map(|game| (Some(game.id), self.saved(game)));
+        let kinds = [SectionKind::ToFinish, SectionKind::NotStarted];
+        let new = kinds.into_iter().flat_map(|kind| self.not_brought_in(kind));
+        saved.chain(new.map(|game| (None, game)))
     }
 
     fn saved(&self, game: &Game) -> ShelfGame {

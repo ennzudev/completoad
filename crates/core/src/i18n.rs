@@ -207,6 +207,18 @@ text_ids! {
     MenuSyncing => "menu-syncing",
     MenuConnectStore => "menu-connect-store",
 
+    SearchField => "search-field",
+    SearchShortcut => "search-shortcut",
+    SearchShortcutMac => "search-shortcut-mac",
+    SearchPlaceholder => "search-placeholder",
+    SearchGames => "search-games",
+    SearchAchievements => "search-achievements",
+    SearchCount { shown, total } => "search-count",
+    SearchSecret => "search-secret",
+    SearchNoAchievements => "search-no-achievements",
+    SearchEmpty => "search-empty",
+    SearchError => "search-error",
+
     ShelfToFinish => "shelf-to-finish",
     ShelfCompleted => "shelf-completed",
     ShelfNotStarted => "shelf-not-started",

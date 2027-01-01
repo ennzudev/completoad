@@ -85,14 +85,14 @@ const NOT_BROUGHT_IN: &str = "Achievements not brought in yet";
 
 impl App {
     /// A sync takes the library, as when it starts.
-    fn start_sync(&mut self) -> Library {
+    pub(super) fn start_sync(&mut self) -> Library {
         self.home.update(&mut self.cx, |home, _| {
             home.syncing = Some(Syncing::default());
             home.library.take().unwrap()
         })
     }
 
-    fn receive(&mut self, event: Event) {
+    pub(super) fn receive(&mut self, event: Event) {
         self.home
             .update(&mut self.cx, |home, cx| home.receive(event, cx));
         self.cx.run_until_parked_with_frame();
@@ -127,20 +127,20 @@ impl App {
         })
     }
 
-    fn detail(&self) -> Option<Entity<DetailView>> {
+    pub(super) fn detail(&self) -> Option<Entity<DetailView>> {
         self.home.read_with(&self.cx, |home, _| match &home.screen {
             Screen::Game(detail) => Some(detail.clone()),
             _ => None,
         })
     }
 
-    fn press(&mut self, keys: &str) {
+    pub(super) fn press(&mut self, keys: &str) {
         self.cx.simulate_keystrokes(keys);
         self.cx.run_until_parked_with_frame();
     }
 
     /// The name that a screen reader says for what has the focus.
-    fn focused(&mut self) -> Option<String> {
+    pub(super) fn focused(&mut self) -> Option<String> {
         self.cx.run_until_parked_with_frame();
         self.cx.update(|window, _| {
             let tree = window.last_a11y_tree_update().expect("there was a frame");
@@ -151,19 +151,19 @@ impl App {
     }
 
     /// Whether something is drawn where a person sees it.
-    fn is_in_sight(&mut self, selector: &'static str) -> bool {
+    pub(super) fn is_in_sight(&mut self, selector: &'static str) -> bool {
         self.cx.run_until_parked_with_frame();
         let window = self.cx.update(|window, _| window.viewport_size().height);
         let bounds = self.cx.debug_bounds(selector);
         bounds.is_some_and(|bounds| bounds.bottom() > gpui::px(0.) && bounds.top() < window)
     }
 
-    fn shelf_top(&self) -> (Vec<String>, gpui::Pixels) {
+    pub(super) fn shelf_top(&self) -> (Vec<String>, gpui::Pixels) {
         self.home
             .read_with(&self.cx, |home, cx| home.shelf.read(cx).first_row())
     }
 
-    fn scroll_to_the_end(&mut self) {
+    pub(super) fn scroll_to_the_end(&mut self) {
         self.press("end");
     }
 }
@@ -250,22 +250,24 @@ fn the_keyboard_goes_from_the_menu_to_the_game_and_back(cx: &mut TestAppContext)
         said
     };
     let shelf = [
+        "Search",
         "Shelf",
         "Sync",
         "Settings",
         "Game 1, 0 of 1",
         "Game 2, 0 of 2",
         "Game 3, 0 of 3",
-        "Shelf",
+        "Search",
     ];
-    assert_eq!(around(&mut app, "tab", 7), shelf);
+    assert_eq!(around(&mut app, "tab", 8), shelf);
     let back: Vec<_> = shelf.into_iter().rev().skip(1).collect();
-    assert_eq!(around(&mut app, "shift-tab", 6), back);
+    assert_eq!(around(&mut app, "shift-tab", 7), back);
 
     app.click("cover-steam-2");
     let secret = |id| format!("Secret, reveal the description of Name {id}");
-    let game = [secret(0), secret(1), "Shelf".to_owned(), "Sync".to_owned()];
-    assert_eq!(around(&mut app, "tab", 4), game);
+    let menu = ["Search", "Shelf", "Sync"].map(str::to_owned);
+    let game = [&[secret(0), secret(1)][..], &menu].concat();
+    assert_eq!(around(&mut app, "tab", 5), game);
 }
 
 #[gpui::test]
@@ -458,7 +460,7 @@ fn a_game_that_is_nowhere_goes_back_to_the_shelf(cx: &mut TestAppContext) {
     assert_eq!(app.detail(), None);
     app.does_not_see(&[NOT_OPENED, NOT_BROUGHT_IN]);
     app.press("tab");
-    assert_eq!(app.focused().as_deref(), Some("Shelf"));
+    assert_eq!(app.focused().as_deref(), Some("Search"));
 
     // Steam does not list it anymore.
     let mut app = App::open(cx, Some(KEY), |library| {
@@ -629,6 +631,8 @@ fn what_has_the_focus_keeps_it_when_nobody_sees_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_focus_is_not_lost_in_the_shelf(cx: &mut TestAppContext) {
     let goes_on = |app: &mut App| {
+        app.press("tab");
+        assert_eq!(app.focused().as_deref(), Some("Search"));
         app.press("tab");
         assert_eq!(app.focused().as_deref(), Some("Shelf"));
         app.press("tab");

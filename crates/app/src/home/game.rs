@@ -6,7 +6,7 @@ use completoad_core::{
     shelf::ShelfGame,
     steam::{Finished, Progress},
 };
-use gpui::{Context, Window, prelude::*};
+use gpui::{Context, Focusable, Window, prelude::*};
 
 use super::{Action, Home, Screen};
 use crate::{
@@ -15,9 +15,11 @@ use crate::{
 };
 
 impl Home {
+    /// Opens a game, in one of its achievements if the person looked for it.
     pub(super) fn open_game(
         &mut self,
         game: ShelfGame,
+        achievement: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -39,8 +41,9 @@ impl Home {
             Asked::Sync => home.run(Action::Sync, window, cx),
         })
         .detach();
-        self.go_to(Screen::Game(detail.clone()), window, cx);
-        detail.update(cx, |detail, cx| detail.focus(window, cx));
+        detail.update(cx, |detail, cx| detail.show_achievement(achievement, cx));
+        window.focus(&detail.focus_handle(cx), cx);
+        self.go_to(Screen::Game(detail), window, cx);
     }
 
     /// Goes back to the shelf, where the game has the focus.

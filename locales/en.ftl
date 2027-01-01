@@ -38,6 +38,26 @@ menu-settings = Settings
 menu-syncing = Syncing
 menu-connect-store = Connect a store
 
+## Search, which opens above any screen that has the menu.
+
+# The field of the menu that opens it, with its shortcut at the right.
+search-field = Search
+search-shortcut = Ctrl K
+# The same shortcut on a Mac.
+search-shortcut-mac = ⌘ K
+search-placeholder = Find a game or an achievement
+# These two go before how many there are.
+search-games = Games
+search-achievements = Achievements
+# Takes the place of how many there are when only some are shown.
+search-count = { $shown } of { $total }
+# Takes the place of the description of an achievement that is a secret.
+search-secret = Secret
+# Takes the place of game-progress.
+search-no-achievements = No achievements
+search-empty = Nothing with that name.
+search-error = Completoad could not read your library.
+
 ## Shelf. Each section goes before how many games it has.
 
 shelf-to-finish = To finish

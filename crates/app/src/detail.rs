@@ -5,6 +5,8 @@
 
 mod view;
 
+pub use view::icon_of;
+
 #[cfg(test)]
 pub mod tests;
 
@@ -25,8 +27,8 @@ use completoad_core::{
     shelf::{Note, ShelfGame},
 };
 use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, ListAlignment, ListOffset, ListState, Pixels, Task,
-    Window, prelude::*, px, size,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, ListAlignment, ListOffset,
+    ListState, Pixels, Task, Window, prelude::*, px, size,
 };
 
 use crate::{
@@ -55,6 +57,13 @@ pub enum Asked {
 
 impl EventEmitter<Asked> for DetailView {}
 
+/// The focus goes to the button that goes back.
+impl Focusable for DetailView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.handles[&Stop::Back].clone()
+    }
+}
+
 pub struct DetailView {
     texts: Rc<Texts>,
     zone: TimeZone,
@@ -71,6 +80,10 @@ pub struct DetailView {
     revealed: Revealed,
     /// The achievement that is seen in full, among the ones that the person has.
     chosen: Option<String>,
+    /// The achievement that the person found, until the list has where to show it.
+    found: Option<String>,
+    /// The same, once it is among the ones that are missing.
+    marked: Option<String>,
     /// Whether a sync can start now.
     can_sync: bool,
     rows: Vec<Row>,
@@ -92,10 +105,19 @@ pub struct DetailView {
 #[derive(Clone, Copy)]
 struct Aim {
     row: usize,
-    /// How far from the top. `None` if it is enough that nothing fixed hides it.
-    from_top: Option<Pixels>,
+    to: Goal,
     /// How many times it can still be corrected.
     tries: u8,
+}
+
+#[derive(Clone, Copy)]
+enum Goal {
+    /// It is enough that nothing fixed hides it.
+    InSight,
+    /// At some distance from the top.
+    FromTop(Pixels),
+    /// As close to the center as it can be, with nothing over it.
+    Center,
 }
 
 /// Something that the list draws as a whole.
@@ -171,6 +193,8 @@ impl DetailView {
             reading: Task::ready(()),
             revealed,
             chosen: None,
+            found: None,
+            marked: None,
             can_sync: false,
             rows: Vec::new(),
             width: 0.,
@@ -227,7 +251,44 @@ impl DetailView {
         }
         self.arrange(cx);
         self.go_to(&held);
+        self.show_found();
         cx.notify();
+    }
+
+    /// Takes the person to an achievement that they found, or only takes the mark out of the one
+    /// before.
+    pub fn show_achievement(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        self.marked = None;
+        self.found = id;
+        self.show_found();
+        cx.notify();
+    }
+
+    /// Leaves in the center the achievement that the person found. One that the person has is the
+    /// one that is seen in full, and one that is missing is marked. It waits while the list has no
+    /// achievements, such as when the game could not be read.
+    fn show_found(&mut self) {
+        let mut rows = self.rows.iter();
+        let has_any = rows.any(|row| matches!(row, Row::Missing(_) | Row::Chosen));
+        let (Some(detail), true) = (&self.detail, has_any) else {
+            return;
+        };
+        let Some(id) = self.found.take() else {
+            return;
+        };
+        let (missing, unlocked) = (&detail.missing, &detail.unlocked);
+        let row = if let Some(place) = missing.iter().position(|one| one.store_id == id) {
+            self.marked = Some(id);
+            Row::Missing(place)
+        } else if let Some(place) = unlocked.iter().position(|one| one.store_id == id) {
+            self.choose(place);
+            Row::Chosen
+        } else {
+            return;
+        };
+        if let Some(row) = self.place_of(&row) {
+            self.put_at(row, Goal::Center);
+        }
     }
 
     fn held(&self) -> Held {
@@ -272,7 +333,7 @@ impl DetailView {
                 offset_in_item: held.offset_in_item,
             });
         } else {
-            self.put_at_the_top(row, self.hidden_above(&self.rows[row]));
+            self.put_at(row, Goal::FromTop(self.hidden_above(&self.rows[row])));
         }
     }
 
@@ -401,11 +462,6 @@ impl DetailView {
         handle.is_some_and(|handle| handle.is_focused(window))
     }
 
-    /// Gives the focus to the button that goes back.
-    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.handles[&Stop::Back], cx);
-    }
-
     /// Moves the focus with Tab, from one thing to the next one.
     pub fn move_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let all = self.stops();
@@ -456,7 +512,7 @@ impl DetailView {
         }
         self.aim = Some(Aim {
             row: index,
-            from_top: None,
+            to: Goal::InSight,
             tries: 3,
         });
     }
@@ -470,14 +526,28 @@ impl DetailView {
         self.list.scroll_by(-from_top);
     }
 
-    /// The same, and corrects it once the rows above it are drawn.
-    fn put_at_the_top(&mut self, row: usize, from_top: Pixels) {
-        self.put(row, from_top);
-        self.aim = Some(Aim {
-            row,
-            from_top: Some(from_top),
-            tries: 3,
-        });
+    /// The same, and corrects it once the rows around it are drawn.
+    fn put_at(&mut self, row: usize, to: Goal) {
+        let height = px(self.height(&self.rows[row]));
+        self.put(row, self.goal_top(row, height, to));
+        self.aim = Some(Aim { row, to, tries: 3 });
+    }
+
+    /// How far from the top a row has to be. If it only has to be in sight, the least.
+    fn goal_top(&self, row: usize, height: Pixels, to: Goal) -> Pixels {
+        let least = self.hidden_above(&self.rows[row]);
+        match to {
+            Goal::InSight => least,
+            Goal::FromTop(from_top) => from_top,
+            Goal::Center => {
+                let visible = self.list.viewport_bounds().size.height;
+                let empty = match self.rows[row] {
+                    Row::Chosen => view::ABOVE_CHOSEN,
+                    _ => px(0.),
+                };
+                ((visible - height - empty) / 2.).max(least)
+            }
+        }
     }
 
     /// Moves the list if what was drawn is not where it was meant to be.
@@ -485,15 +555,14 @@ impl DetailView {
         let Some(aim) = self.aim.take() else {
             return;
         };
-        let (Some(row), Some(bounds)) =
-            (self.rows.get(aim.row), self.list.bounds_for_item(aim.row))
-        else {
+        let Some(bounds) = self.list.bounds_for_item(aim.row) else {
             return;
         };
         let top = bounds.top() - self.list.viewport_bounds().top();
-        let too_low = match aim.from_top {
-            Some(from_top) => top - from_top,
-            None => (top - self.hidden_above(row)).min(px(0.)),
+        let too_low = top - self.goal_top(aim.row, bounds.size.height, aim.to);
+        let too_low = match aim.to {
+            Goal::InSight => too_low.min(px(0.)),
+            Goal::FromTop(_) | Goal::Center => too_low,
         };
         if too_low.abs() < px(0.5) || aim.tries == 0 {
             return;
@@ -548,7 +617,8 @@ impl DetailView {
         let Some(place) = place.filter(|place| *place < self.unlocked()) else {
             return;
         };
-        self.choose(place, cx);
+        self.choose(place);
+        cx.notify();
         let has_it = |row: &Row| matches!(row, Row::Icons(icons) if icons.contains(&place));
         if let Some(row) = self.rows.iter().position(has_it) {
             self.show_row(row);
@@ -556,7 +626,7 @@ impl DetailView {
     }
 
     /// Shows in full one of the achievements that the person has.
-    fn choose(&mut self, place: usize, cx: &mut Context<Self>) {
+    fn choose(&mut self, place: usize) {
         let before = self.chosen_place();
         let unlocked = self.detail.iter().flat_map(|detail| &detail.unlocked);
         self.chosen = unlocked
@@ -572,7 +642,6 @@ impl DetailView {
         };
         // The focus is in another row now.
         self.estimate((0..self.rows.len()).filter(|row| is_changed(&self.rows[*row])));
-        cx.notify();
     }
 
     fn unlocked(&self) -> usize {
@@ -612,7 +681,7 @@ impl DetailView {
         // Its title goes just below the bar.
         const TITLE: Pixels = px(44.);
         if let Some(row) = self.place_of(to) {
-            self.put_at_the_top(row, TITLE - px(self.space_above(to)));
+            self.put_at(row, Goal::FromTop(TITLE - px(self.space_above(to))));
             cx.notify();
         }
     }

@@ -38,6 +38,26 @@ menu-settings = Ajustes
 menu-syncing = Sincronizando
 menu-connect-store = Conectar una tienda
 
+## Search, which opens above any screen that has the menu.
+
+# The field of the menu that opens it, with its shortcut at the right.
+search-field = Buscar
+search-shortcut = Ctrl K
+# The same shortcut on a Mac.
+search-shortcut-mac = ⌘ K
+search-placeholder = Busca un juego o un logro
+# These two go before how many there are.
+search-games = Juegos
+search-achievements = Logros
+# Takes the place of how many there are when only some are shown.
+search-count = { $shown } de { $total }
+# Takes the place of the description of an achievement that is a secret.
+search-secret = Secreto
+# Takes the place of game-progress.
+search-no-achievements = Sin logros
+search-empty = Nada con ese nombre.
+search-error = Completoad no pudo leer tu biblioteca.
+
 ## Shelf. Each section goes before how many games it has.
 
 shelf-to-finish = Por cerrar

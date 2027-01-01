@@ -79,6 +79,7 @@ fn drawing(source: &str) -> Arc<Image> {
 
 #[derive(Clone, Copy)]
 pub enum Icon {
+    Search,
     Shelf,
     Sync,
     Settings,
@@ -96,6 +97,7 @@ pub enum Icon {
 impl Icon {
     fn source(self) -> &'static [u8] {
         match self {
+            Self::Search => include_bytes!("../assets/icons/search.svg"),
             Self::Shelf => include_bytes!("../assets/icons/shelf.svg"),
             Self::Sync => include_bytes!("../assets/icons/sync.svg"),
             Self::Settings => include_bytes!("../assets/icons/settings.svg"),

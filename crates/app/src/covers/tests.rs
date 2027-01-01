@@ -495,18 +495,20 @@ fn an_icon_is_a_square() {
 }
 
 #[test]
-fn an_image_that_two_places_need_is_only_once() {
+fn an_image_that_several_places_need_is_only_once() {
     let wanted = |game, width| Wanted {
         picture: cover(game),
         size: size(width, width * 3 / 2),
     };
     let shelf = vec![wanted(0, 140), wanted(1, 140), wanted(2, 140)];
     let detail = vec![wanted(1, 320), wanted(3, 320)];
+    let search = vec![wanted(4, 28), wanted(3, 28)];
     assert_eq!(
-        all_of(&[shelf, detail]),
+        all_of(&[shelf, detail, search]),
         [
-            wanted(1, 320),
+            wanted(4, 28),
             wanted(3, 320),
+            wanted(1, 320),
             wanted(0, 140),
             wanted(2, 140)
         ]

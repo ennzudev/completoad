@@ -27,6 +27,7 @@ Una app de escritorio gratuita y de código abierto para quienes terminan sus ju
 - **Trae tus juegos de Steam**, con tus horas y tus logros.
 - **Pone primero lo que casi terminas.** El Estante empieza con los juegos a los que les faltan menos logros, y sigue con los que están al 100%, los que no has empezado y los que no tienen logros.
 - **Muestra qué te falta.** Cada juego se abre con los logros que no tienes, del más común al más raro, y con los que ya tienes. Un secreto sigue siendo secreto hasta que lo pides.
+- **Encuentra todo por su nombre.** Oprime <kbd>Ctrl</kbd> <kbd>K</kbd> y escribe parte del nombre de un juego o de un logro para llegar directo a él.
 - **Recuerda cuándo.** Guarda la fecha y la hora que Steam da de cada logro.
 - **Habla español e inglés**, en claro y en oscuro.
 - **Ligera y rápida.** Está hecha en Rust, abre en menos de medio segundo y usa unos 70 MB de memoria. Con 1000 juegos, casi lo mismo.<br><sub>Medido en reposo en Windows 11 con un Ryzen 7 7800X3D, en diciembre de 2026.</sub>
