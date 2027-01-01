@@ -32,7 +32,7 @@ fn saved(key: &str) -> Option<(String, String)> {
 fn the_key_can_be_changed_or_kept(cx: &mut TestAppContext) {
     let mut app = App::connected(cx);
     app.click("menu-settings");
-    app.sees(&["Stores", "Steam", "Connected."]);
+    app.sees(&["Stores", "Steam", "Last sync: now"]);
     app.does_not_see(&[FORM]);
 
     app.click("change-key");
@@ -72,7 +72,7 @@ fn the_key_can_be_changed_or_kept(cx: &mut TestAppContext) {
         ["GetPlayerSummaries", "GetOwnedGames"]
     );
     app.does_not_see(&[FORM]);
-    app.sees(&["Stores", "Connected."]);
+    app.sees(&["Stores", "Last sync: now"]);
     assert_eq!(app.new_key(), "");
     app.click("menu-shelf");
     app.sees(&BOTH_GAMES);
@@ -156,8 +156,9 @@ fn how_to_make_the_profile_public_goes_before_the_form(cx: &mut TestAppContext) 
     assert_eq!(
         app.buttons()[5..],
         [
+            "Check the whole library",
             "Change key",
-            "Sync",
+            "Sync Steam",
             "Open Steam privacy settings",
             "Save",
             "Cancel",

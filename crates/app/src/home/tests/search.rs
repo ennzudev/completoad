@@ -3,6 +3,7 @@
 use completoad_core::{
     covers::{Kind, Picture},
     library::{self, Achievement},
+    shelf::Shelf,
     steam::{Finished, Progress},
 };
 use gpui::{Pixels, Point, ScrollDelta, ScrollEvent, point, px, size};
@@ -692,7 +693,7 @@ fn the_search_works_while_a_sync_does(cx: &mut TestAppContext) {
     let mut app = open(cx, games(3));
     app.look_for("game");
     let mut library = app.start_sync();
-    app.receive(Event::Listed(Contents::read(&library).unwrap()));
+    app.receive(Event::Listed(Shelf::read(&library).unwrap()));
     let new = named(4, "Game 4");
     library
         .finish_game(Store::Steam, &new, &[pending("p", "Leap 4")], NOW)

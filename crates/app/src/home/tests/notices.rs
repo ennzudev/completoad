@@ -549,10 +549,10 @@ fn the_keyboard_reaches_the_whole_menu(cx: &mut TestAppContext) {
     // again, Hide, Sync, Settings.
     app.cx.simulate_keystrokes("tab tab tab tab tab tab enter");
     app.sees(&["Stores"]);
-    // Light, Dark, Same as the system, Sync automatically, Change key.
+    // Light, Dark, Same as the system, Sync automatically, Check, Change key.
     app.cx.simulate_keystrokes("tab tab enter");
     assert_eq!(app.saved_theme(), Theme::Dark);
-    app.cx.simulate_keystrokes("tab tab tab enter");
+    app.cx.simulate_keystrokes("tab tab tab tab enter");
     app.sees(&["New Steam key"]);
     // Paste, Save, Cancel.
     app.cx.simulate_keystrokes("tab tab enter");

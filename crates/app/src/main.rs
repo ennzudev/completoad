@@ -23,6 +23,7 @@ use std::{
 use completoad_core::{
     i18n::{TextId, Texts},
     library::Timestamp,
+    moment::TimeZone,
     steam::Http,
 };
 use gpui::{
@@ -57,6 +58,7 @@ fn open_home(cx: &mut App) {
         covers: http,
         sleep: Cut::sleep,
         now,
+        zone: TimeZone::system,
         credential: data::credential(folder.as_deref()),
     };
     let window_size = size(px(960.), px(640.));

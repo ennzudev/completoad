@@ -227,14 +227,15 @@ impl DetailView {
         let progress = progress.filter(|_| note != Some(Note::NotBroughtIn));
         let has_progress = progress.is_some();
         let progress = progress.map(|(unlocked, total)| {
-            let bar = progress_bar(unlocked as f32 / total as f32, colors.line, colors.progress);
+            let done = unlocked as f32 / total as f32;
+            let bar = progress_bar(done, px(6.), colors.line, colors.progress);
             div()
                 .flex()
                 .items_center()
                 .gap(px(12.))
                 .mt(px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(bar.w(px(220.)).h(px(6.)).rounded(px(3.)))
+                .child(bar.w(px(220.)))
                 .child(self.text(TextId::GameProgress { unlocked, total }))
         });
         let completed = detail.and_then(|detail| detail.completed);

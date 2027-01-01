@@ -54,20 +54,25 @@ impl Refused {
 }
 
 impl Home {
-    /// Asks the system for the key, and then starts to sync: because the person wanted it, or
-    /// because the app does it each time that it opens.
-    pub(super) fn read_key(&mut self, is_asked: bool, window: &Window, cx: &mut Context<Self>) {
+    /// Asks the system for the key, and then starts to sync: what the person asked for, or what the
+    /// app does each time that it opens.
+    pub(super) fn read_key(
+        &mut self,
+        asked: Option<Action>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let reading = cx.read_credentials(&self.connection.credential);
         self.work = cx.spawn_in(window, async move |home, cx| {
             let found = reading.await;
             let _ = home.update_in(cx, |home, window, cx| {
                 home.found_key(found, cx);
-                if !is_asked {
-                    if home.syncs_on_its_own.is_on {
-                        home.sync_on_its_own(window, cx);
-                    }
-                } else if matches!(home.key, SavedKey::Ready(_)) {
-                    home.sync(Action::Sync, window, cx);
+                match asked {
+                    // It would read the key again.
+                    Some(_) if !matches!(home.key, SavedKey::Ready(_)) => {}
+                    Some(action) => home.sync(action, window, cx),
+                    None if home.syncs_on_its_own.is_on => home.sync_on_its_own(window, cx),
+                    None => {}
                 }
             });
         });

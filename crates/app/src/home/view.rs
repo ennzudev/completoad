@@ -171,8 +171,19 @@ impl Home {
         style: Style,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let is_on = self.can_run(action);
         let (id, label) = action.button();
+        self.button_that_says(id, label, action, style, cx)
+    }
+
+    pub(super) fn button_that_says(
+        &self,
+        id: &'static str,
+        label: TextId,
+        action: Action,
+        style: Style,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let is_on = self.can_run(action);
         let label = self.texts.get(label);
         let colors = Colors::of(cx);
         button(id, label, style, is_on, &colors)
@@ -257,6 +268,16 @@ pub fn button(
                 .cursor_pointer()
                 .hover(|button| button.bg(hover))
         })
+}
+
+/// Tells a screen reader how far a bar is, from 0 to 1.
+pub fn says_how_far(bar: Div, id: &'static str, done: f32) -> Stateful<Div> {
+    bar.id(id)
+        .debug_selector(|| id.to_owned())
+        .role(Role::ProgressIndicator)
+        .aria_numeric_value(f64::from(done * 100.).round())
+        .aria_min_numeric_value(0.)
+        .aria_max_numeric_value(100.)
 }
 
 /// Shows that a button has the focus of the keyboard. One that stops working can still have it.

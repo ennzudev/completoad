@@ -346,7 +346,7 @@ fn the_shelf_stays_where_the_person_left_it(cx: &mut TestAppContext) {
     app.click("menu-settings");
     // The two games of the fake Steam go before all of them.
     app.click("menu-sync");
-    app.sees(&["Stores", "Connected."]);
+    app.sees(&["Stores", "Last sync: now"]);
     app.click("menu-shelf");
     let (now, still_hidden) = first_row(&app);
     assert!(now.contains(&seen[0]), "{seen:?} {now:?}");

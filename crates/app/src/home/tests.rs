@@ -2,6 +2,7 @@
 //! for tests, in memory. Every key, account and game is made up.
 
 mod alone;
+mod check;
 mod game;
 mod notices;
 mod search;
@@ -169,6 +170,15 @@ impl FakeSteam {
     fn fail(&self, call: &str, failure: Failure) {
         let mut answers = self.answers.lock().unwrap();
         answers.insert(call.to_owned(), Err(failure));
+    }
+
+    /// A call answers again what it did at the beginning.
+    fn works(&self, call: &str) {
+        let first = Self::with_two_games().answers.into_inner().unwrap();
+        let mut answers = self.answers.lock().unwrap();
+        answers.remove(call);
+        let answer = first.into_iter().find(|(name, _)| name == call);
+        answers.extend(answer);
     }
 
     /// The calls since the last time that a test asked.
@@ -392,6 +402,7 @@ fn open_in(
         covers: steam,
         sleep: |_, _| meanwhile("a pause"),
         now: || CLOCK.get(),
+        zone: || TimeZone::UTC,
         credential: CREDENTIAL.to_owned(),
     };
     let (home, cx) = cx.add_window_view(|window, cx| {

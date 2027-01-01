@@ -47,7 +47,7 @@ impl Home {
             .max_w(px(680.))
             .flex()
             .flex_col()
-            .gap(px(34.))
+            .gap(px(42.))
             .child(self.appearance(cx))
             .child(self.automatic(cx))
             .child(self.stores(cx));
@@ -189,14 +189,15 @@ impl Home {
                 switch,
                 cx,
             ))
+            .child(self.check(cx))
     }
 
     /// Something that the person can change: what it is at the left, and how at the right.
-    fn row(
+    pub(super) fn row(
         &self,
         title: TextId,
         detail: Option<TextId>,
-        problem: Option<Stateful<Div>>,
+        below: impl IntoIterator<Item = impl IntoElement>,
         control: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -225,7 +226,7 @@ impl Home {
                             .child(self.text(title)),
                     )
                     .children(detail)
-                    .children(problem),
+                    .children(below),
             )
             .child(control)
     }
@@ -385,13 +386,16 @@ impl Home {
         match self.key {
             SavedKey::Missing => row.child(button(Action::OpenConnect, cx)),
             _ => {
+                let store = self.texts.get(TextId::StoreSteam);
                 let sync = if self.uses_steam.is_on {
-                    button(Action::Sync, cx).into_any_element()
+                    let store = store.clone();
+                    button(Action::Sync, cx)
+                        .aria_label(self.texts.get(TextId::StoreSync { store }))
+                        .into_any_element()
                 } else {
                     // The space stays.
                     div().into_any_element()
                 };
-                let store = self.texts.get(TextId::StoreSteam);
                 let label = self.texts.get(TextId::StoreUse { store });
                 row.child(button(Action::ChangeKey, cx))
                     .child(sync)

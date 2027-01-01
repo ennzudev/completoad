@@ -8,6 +8,8 @@ use std::{
 
 use completoad_core::{
     library::{Library, Timestamp},
+    moment::{Ago, When},
+    shelf::Shelf,
     steam::{self, Failure, Progress, Request, Response, Steam, Transport, Wait},
 };
 use futures::{StreamExt, channel::mpsc};
@@ -106,7 +108,7 @@ pub struct Pause {
 /// What a sync says while it works.
 pub enum Event {
     /// The new list is in the library.
-    Listed(Contents),
+    Listed(Shelf),
     Progress(Progress),
     Pause(Duration),
 }
@@ -126,7 +128,7 @@ impl Home {
     pub(super) fn sync(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         // The system may let the app read it now.
         if matches!(self.key, SavedKey::Unreadable) && self.uses_steam.is_on {
-            return self.read_key(true, window, cx);
+            return self.read_key(Some(action), window, cx);
         }
         if self.start(action, false, window, cx) {
             self.stopped = None;
@@ -162,8 +164,8 @@ impl Home {
         let cut = Arc::new(Cut::default());
         self.syncing = Some(Syncing {
             is_check: match action {
+                Action::Check => true,
                 Action::Continue => self.last_sync.checking,
-                // Until Steam gives the list, which can change it.
                 _ => self.last_sync.next_is_a_check((self.connection.now)()),
             },
             is_on_its_own,
@@ -194,9 +196,13 @@ impl Home {
             let mut has_list = action == Action::Continue;
             let mut bring = || {
                 if !has_list {
-                    steam.start_update(&mut library, &saved.account, &now)?;
+                    if action == Action::Check {
+                        steam.start_sync(&mut library, &saved.account)?;
+                    } else {
+                        steam.start_update(&mut library, &saved.account, &now)?;
+                    }
                     has_list = true;
-                    send(Event::Listed(Contents::read(&library)?));
+                    send(Event::Listed(Shelf::read(&library)?));
                 }
                 steam.resume_sync(&mut library, &now, &mut |progress| {
                     send(Event::Progress(progress));
@@ -230,8 +236,7 @@ impl Home {
             return;
         };
         match event {
-            Event::Listed(Contents { shelf, last_sync }) => {
-                syncing.is_check = last_sync.checking;
+            Event::Listed(shelf) => {
                 self.shelf.update(cx, |view, cx| view.set(shelf, cx));
                 self.read_game_again(cx);
             }
@@ -350,14 +355,37 @@ impl Home {
         self.clock = cx.spawn_in(window, async move |home, cx| {
             loop {
                 cx.background_executor().timer(MINUTE).await;
-                let sync = home.update_in(cx, |home, window, cx| {
+                let minute = home.update_in(cx, |home, window, cx| {
+                    home.tell_the_time(cx);
                     home.sync_if_it_is_time(window, cx);
                 });
-                if sync.is_err() {
+                if minute.is_err() {
                     break;
                 }
             }
         });
+    }
+
+    /// Says again how long ago everything was, if that changed.
+    fn tell_the_time(&mut self, cx: &mut Context<Self>) {
+        let before = (self.last_synced(), self.last_check());
+        self.now = (self.connection.now)();
+        if before != (self.last_synced(), self.last_check()) {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn last_synced(&self) -> Option<Ago> {
+        let at = self.last_sync.synced_at?;
+        Some(Ago::new(at, self.now))
+    }
+
+    pub(super) fn last_check(&self) -> Option<When> {
+        When::new(
+            self.last_sync.checked_at?,
+            self.now,
+            &(self.connection.zone)(),
+        )
     }
 
     /// Syncs if the last one was long ago and the person lets the app do it.

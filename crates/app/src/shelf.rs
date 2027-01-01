@@ -14,8 +14,8 @@ use completoad_core::{
 };
 use gpui::{
     AnyElement, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, ListAlignment,
-    ListOffset, ListState, ObjectFit, Rgba, Role, SharedString, Window, canvas, div, img, list,
-    prelude::*, px, relative, rgb, size,
+    ListOffset, ListState, ObjectFit, Pixels, Rgba, Role, SharedString, Window, canvas, div, img,
+    list, prelude::*, px, relative, rgb, size,
 };
 
 use crate::{
@@ -612,7 +612,7 @@ impl ShelfView {
         // In the other sections the title already says how the games are.
         let progress = progress.filter(|_| grid.big).map(|(text, done)| {
             div()
-                .child(progress_bar(done, colors.line, colors.progress).mt(px(8.)))
+                .child(progress_bar(done, px(4.), colors.line, colors.progress).mt(px(8.)))
                 .child(line(text))
         });
         let opened = game.clone();
@@ -645,17 +645,18 @@ pub fn cover_of(game: &ShelfGame) -> Option<Picture> {
 }
 
 /// A thin bar with a part that is already done, from 0 to 1.
-pub fn progress_bar(done: f32, empty: Rgba, full: Rgba) -> Div {
+pub fn progress_bar(done: f32, height: Pixels, empty: Rgba, full: Rgba) -> Div {
+    let radius = height / 2.;
     // What is inside a rounded box is not cut to its shape.
     let done_part = div()
         .h_full()
         .w(relative(done))
-        .rounded_l(px(2.))
-        .when(done >= 1., |part| part.rounded_r(px(2.)))
+        .rounded_l(radius)
+        .when(done >= 1., |part| part.rounded_r(radius))
         .bg(full);
     div()
-        .h(px(4.))
-        .rounded(px(2.))
+        .h(height)
+        .rounded(radius)
         .overflow_hidden()
         .bg(empty)
         .child(done_part)

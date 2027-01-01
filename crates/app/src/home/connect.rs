@@ -188,6 +188,7 @@ impl Home {
             )
             .child(div().flex_1())
             .child(note(TextId::ConnectNoteKey))
+            .child(note(TextId::ConnectNoteAuto))
             .child(note(TextId::ConnectNoteData));
 
         let open_page = div()

@@ -8,7 +8,11 @@ use gpui::{
     div, prelude::*, px, relative, rgb, rgba,
 };
 
-use super::{Action, Home, SavedKey, Screen, notice::Notice, view::ring};
+use super::{
+    Action, Home, SavedKey, Screen,
+    notice::Notice,
+    view::{ring, says_how_far},
+};
 use crate::{
     brand::{self, Icon},
     colors::Colors,
@@ -140,7 +144,39 @@ impl Home {
             Use::Off
         };
         let id = "menu-sync";
-        self.menu_button_with_id(id, action, label, Icon::Sync, use_now, cx)
+        let button = self.menu_button_with_id(id, action, label, Icon::Sync, use_now, cx);
+        let Some(beside) = self.beside_sync() else {
+            return button;
+        };
+        let beside = self.texts.get(beside);
+        button
+            // It changes every minute, so it is not part of the name.
+            .aria_description(beside.clone())
+            .child(
+                div()
+                    // A very large library needs two lines.
+                    .min_w_0()
+                    .ml_auto()
+                    .text_size(px(13.))
+                    .line_height(relative(1.3))
+                    .text_color(dark().muted)
+                    .font_weight(FontWeight::NORMAL)
+                    .child(beside),
+            )
+    }
+
+    /// When the last sync was, or how far the one that asks about every game is. The notice already
+    /// says how far the first one is.
+    fn beside_sync(&self) -> Option<TextId> {
+        if !self.uses_steam.is_on || matches!(self.key, SavedKey::Missing) {
+            return None;
+        }
+        let Some(syncing) = &self.syncing else {
+            return self.last_synced().map(|ago| TextId::TimeAgo { ago });
+        };
+        let (done, total) = syncing.progress?;
+        let says_it = syncing.is_check && self.last_sync.checked_at.is_some();
+        says_it.then_some(TextId::MenuCheckProgress { done, total })
     }
 
     fn menu_button(
@@ -246,13 +282,8 @@ impl Home {
                 .child(self.text(detail))
         });
         let bar = notice.done.map(|done| {
-            progress_bar(done, dark().line, colors.brand)
-                .id("progress")
-                .role(Role::ProgressIndicator)
-                .aria_numeric_value(f64::from(done * 100.).round())
-                .aria_min_numeric_value(0.)
-                .aria_max_numeric_value(100.)
-                .mt(px(10.))
+            let bar = progress_bar(done, px(4.), dark().line, colors.brand);
+            says_how_far(bar.mt(px(10.)), "progress", done)
         });
         let buttons = notice.button.map(|(label, action)| {
             let main = self

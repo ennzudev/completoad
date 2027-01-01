@@ -4,6 +4,7 @@
 //! The network and the library are only used outside of the thread of the window. The library has
 //! one owner at a time: the window, or the work that is using it.
 
+mod check;
 mod closed;
 mod connect;
 mod game;
@@ -24,6 +25,7 @@ use completoad_core::{
     covers::Download,
     i18n::{TextId, Texts},
     library::{Library, SyncState, Theme, Timestamp},
+    moment::TimeZone,
     steam::{Key, Profile, Transport},
 };
 use gpui::{
@@ -96,6 +98,8 @@ pub struct Connection {
     pub sleep: fn(&Cut, Duration),
     /// What the clock of the system says.
     pub now: fn() -> Timestamp,
+    /// Where the person is.
+    pub zone: fn() -> TimeZone,
     /// The name of the key in the password store of the system.
     pub credential: String,
 }
@@ -128,6 +132,8 @@ pub struct Home {
     /// Whether to sync as soon as the library is free.
     syncs_next: bool,
     clock: Task<()>,
+    /// The time for everything that says how long ago something was.
+    now: Timestamp,
     /// Whether the app syncs without anyone asking.
     syncs_on_its_own: Switch,
     /// Whether the app asks Steam for anything.
@@ -184,8 +190,10 @@ enum Action {
     SwitchSteam,
     GetKey,
     OpenPrivacy,
-    /// Asks Steam for everything again.
+    /// Asks Steam for what changed.
     Sync,
+    /// Asks about every game, also the ones that did not change.
+    Check,
     /// Brings the games that the last sync did not reach.
     Continue,
     /// Stops saying that some games are incomplete.
@@ -223,6 +231,7 @@ impl Action {
             Self::GetKey => ("get-key", TextId::ButtonGetKey),
             Self::OpenPrivacy => ("open-privacy", TextId::ButtonOpenPrivacy),
             Self::Sync => ("sync", TextId::ButtonSync),
+            Self::Check => ("check", TextId::ButtonCheck),
             Self::Continue => ("continue", TextId::ButtonContinue),
             Self::Hide => ("hide", TextId::ButtonHide),
             Self::OpenAgain => ("open-again", TextId::ButtonOpenAgain),
@@ -243,6 +252,7 @@ impl Home {
         cx: &mut Context<Self>,
     ) -> Self {
         let texts = Rc::new(texts);
+        let now = (connection.now)();
         cx.observe_window_appearance(window, |home, window, cx| {
             home.follow(window.appearance(), cx);
         })
@@ -296,6 +306,7 @@ impl Home {
             key_to_check: None,
             syncs_next: false,
             clock: Task::ready(()),
+            now,
             syncs_on_its_own: Switch::new(true),
             uses_steam: Switch::new(true),
             key_form: None,
@@ -343,7 +354,7 @@ impl Home {
                 self.has(contents, cx);
                 self.show(Screen::Shelf, window, cx);
                 self.start_clock(window, cx);
-                self.read_key(false, window, cx);
+                self.read_key(None, window, cx);
             }
             Err(problem) => {
                 let closed = Closed {
@@ -363,6 +374,7 @@ impl Home {
     /// Shows what the library has.
     fn has(&mut self, contents: Contents, cx: &mut Context<Self>) {
         self.last_sync = contents.last_sync;
+        self.now = (self.connection.now)();
         self.shelf
             .update(cx, |view, cx| view.set(contents.shelf, cx));
     }
@@ -418,7 +430,7 @@ impl Home {
     fn can_run(&self, action: Action) -> bool {
         let is_checking = self.key_form.as_ref().is_some_and(|form| form.checking);
         match action {
-            Action::Sync | Action::Continue => {
+            Action::Sync | Action::Check | Action::Continue => {
                 self.uses_steam.is_on
                     && self.library.is_some()
                     && matches!(self.key, SavedKey::Ready(_) | SavedKey::Unreadable)
@@ -497,7 +509,7 @@ impl Home {
             }
             Action::SwitchSteam => self.use_steam(!self.uses_steam.is_on, window, cx),
             Action::OpenPrivacy => cx.open_url(settings::PRIVACY_PAGE),
-            Action::Sync | Action::Continue => self.sync(action, window, cx),
+            Action::Sync | Action::Check | Action::Continue => self.sync(action, window, cx),
             Action::Hide => {
                 self.hide_incomplete(cx);
                 self.recover_focus(window, cx);

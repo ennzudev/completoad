@@ -7,7 +7,7 @@ use completoad_core::{
 
 use super::*;
 
-const LIST: &str = "GetOwnedGames";
+pub(super) const LIST: &str = "GetOwnedGames";
 const LEFT: &str = "1 of 2 games to go";
 const REOPENED: &str = "They were left from last time.";
 const OFFLINE: &str = "No internet";
@@ -18,13 +18,13 @@ const OPEN_SEARCH: &str = if cfg!(target_os = "macos") {
     "ctrl-k"
 };
 
-fn on_its_own(library: &mut Library) {
+pub(super) fn on_its_own(library: &mut Library) {
     library.save_syncs_on_its_own(true).unwrap();
 }
 
 /// The two games of the fake Steam, as they are there. Nobody knows which achievements of the
 /// second one are secret, and each one has a cover that has not arrived.
-fn up_to_date(library: &mut Library) {
+pub(super) fn up_to_date(library: &mut Library) {
     let mut games = listed(2);
     for (game, (name, minutes)) in games.iter_mut().zip([("Lily Pads", 60), ("Pond Racer", 5)]) {
         game.name = name.to_owned();
@@ -51,7 +51,7 @@ fn up_to_date(library: &mut Library) {
 
 impl App {
     /// With both games, and a sync on its own that has just ended.
-    fn alone(cx: &mut TestAppContext) -> Self {
+    pub(super) fn alone(cx: &mut TestAppContext) -> Self {
         let app = Self::open(cx, Some(KEY), |library| {
             up_to_date(library);
             on_its_own(library);
@@ -61,7 +61,7 @@ impl App {
     }
 
     /// How many syncs there have been since the last time that a test asked.
-    fn syncs(&self) -> usize {
+    pub(super) fn syncs(&self) -> usize {
         let calls = self.steam.calls();
         calls.iter().filter(|call| *call == LIST).count()
     }
@@ -83,7 +83,7 @@ impl App {
     }
 }
 
-fn achievements_of(calls: &[String]) -> Vec<&str> {
+pub(super) fn achievements_of(calls: &[String]) -> Vec<&str> {
     let of = |call: &'_ String| call.starts_with("GetGameAchievements");
     let calls = calls.iter().filter(|call| of(call));
     calls.map(|call| call.rsplit(' ').next().unwrap()).collect()
@@ -315,7 +315,7 @@ fn what_was_left_arrives_when_it_opens_without_a_word(cx: &mut TestAppContext) {
 /// Where the focus can be, how to get there and what it says while the app syncs.
 type Place = (&'static str, fn(&mut App), &'static str);
 
-const PLACES: [Place; 8] = [
+const PLACES: [Place; 9] = [
     ("Pond Racer, 1 of 2", |_| {}, "Pond Racer, 1 of 2"),
     ("Sync", |_| {}, "Syncing"),
     ("Change key", |app| app.click("menu-settings"), "Change key"),
@@ -325,8 +325,12 @@ const PLACES: [Place; 8] = [
         "Sync automatically",
     ),
     ("Use Steam", |app| app.click("menu-settings"), "Use Steam"),
-    // The one of the store, which goes before the one of the menu.
-    ("Sync", |app| app.click("menu-settings"), "Sync"),
+    ("Sync Steam", |app| app.click("menu-settings"), "Sync Steam"),
+    (
+        "Check the whole library",
+        |app| app.click("menu-settings"),
+        "Check the whole library",
+    ),
     // The one of the game, which goes before the one of the menu.
     ("Sync", |app| app.click("cover-steam-2"), "Sync"),
     (
@@ -402,7 +406,6 @@ fn the_search_goes_back_to_a_button_that_does_not_work_now(cx: &mut TestAppConte
 #[gpui::test]
 fn the_focus_is_not_lost_with_a_notice_that_goes_away(cx: &mut TestAppContext) {
     let mut app = App::alone(cx);
-    let works = app.steam.answers.lock().unwrap()["GetPlayerAchievements 2"].clone();
     app.steam.answer("GetPlayerAchievements 2", 200, None, "");
     app.steam.plays();
     app.minutes_pass(30);
@@ -412,9 +415,7 @@ fn the_focus_is_not_lost_with_a_notice_that_goes_away(cx: &mut TestAppContext) {
         app.sees(&[INCOMPLETE]);
         assert_eq!(app.focused().as_deref(), Some("Try again"));
     });
-    let mut answers = app.steam.answers.lock().unwrap();
-    answers.insert("GetPlayerAchievements 2".to_owned(), works.clone());
-    drop(answers);
+    app.steam.works("GetPlayerAchievements 2");
     app.minutes_pass(30);
     app.it_happened();
     app.does_not_see(&[INCOMPLETE]);
@@ -647,7 +648,6 @@ fn turning_steam_off_ends_the_sync(cx: &mut TestAppContext) {
         // In the middle of a call, and while it waits for two minutes.
         for call in ["GetGameAchievements 1", "a pause"] {
             let mut app = App::alone(cx);
-            let works = app.steam.answers.lock().unwrap()["GetGameAchievements"].clone();
             if call == "a pause" {
                 app.steam.answer("GetGameAchievements", 429, None, "");
             }
@@ -665,9 +665,7 @@ fn turning_steam_off_ends_the_sync(cx: &mut TestAppContext) {
             assert!(app.is_free(), "{who}, {call}");
 
             // What was left arrives when it is on again.
-            let mut answers = app.steam.answers.lock().unwrap();
-            answers.insert("GetGameAchievements".to_owned(), works);
-            drop(answers);
+            app.steam.works("GetGameAchievements");
             app.click("use-steam");
             assert_eq!(app.focused().as_deref(), Some("Use Steam"));
             let calls = app.steam.calls();
@@ -734,7 +732,7 @@ fn while_steam_is_off_nothing_asks_it_for_anything(cx: &mut TestAppContext) {
     app.click("cover-steam-2");
     assert_eq!(app.work("Sync"), [false]);
     app.click("detail-sync");
-    for action in [Action::Sync, Action::Continue] {
+    for action in [Action::Sync, Action::Check, Action::Continue] {
         app.home.update_in(&mut app.cx, |home, window, cx| {
             assert!(!home.can_run(action));
             home.run(action, window, cx);
@@ -744,7 +742,10 @@ fn while_steam_is_off_nothing_asks_it_for_anything(cx: &mut TestAppContext) {
     nothing(&app, "the buttons");
     app.click("menu-sync");
     app.sees(&["Stores", "Off. Its games are not updated."]);
-    assert_eq!(app.work("Sync"), Vec::<bool>::new());
+    assert_eq!(app.work("Sync Steam"), Vec::<bool>::new());
+    assert_eq!(app.work("Check the whole library"), [false]);
+    app.click("check");
+    nothing(&app, "the check");
 
     // Only a new key, which the person checks at that moment.
     app.click("change-key");
@@ -774,10 +775,10 @@ fn only_one_sync_works_at_a_time(cx: &mut TestAppContext) {
     });
     app.click("menu-settings");
     app.meanwhile("GetGameAchievements 2", |app| {
-        for button in ["menu-sync", "sync"] {
+        for button in ["menu-sync", "sync", "check"] {
             app.click(button);
         }
-        for action in [Action::Sync, Action::Continue] {
+        for action in [Action::Sync, Action::Check, Action::Continue] {
             app.home.update_in(&mut app.cx, |home, window, cx| {
                 assert!(!home.can_run(action));
                 home.run(action, window, cx);

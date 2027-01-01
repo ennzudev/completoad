@@ -258,7 +258,11 @@ impl Home {
             return trouble.text(left);
         }
         match (self.last_sync.left, self.last_sync.incomplete) {
-            (0, 0) => TextId::StoreConnected,
+            (0, 0) => match self.last_synced() {
+                Some(ago) => TextId::StoreLastSync { ago },
+                // The app that synced did not save when.
+                None => TextId::StoreConnected,
+            },
             (0, count) => TextId::GamesIncomplete { count },
             (count, _) => TextId::GamesLeft { count },
         }

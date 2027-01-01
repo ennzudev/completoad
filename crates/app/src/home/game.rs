@@ -2,7 +2,6 @@
 
 use completoad_core::{
     library::Store,
-    moment::TimeZone,
     shelf::ShelfGame,
     steam::{Finished, Progress},
 };
@@ -26,7 +25,7 @@ impl Home {
         let detail = cx.new(|cx| {
             DetailView::new(
                 self.texts.clone(),
-                TimeZone::system(),
+                (self.connection.zone)(),
                 self.images.clone(),
                 self.folder.clone(),
                 game,
