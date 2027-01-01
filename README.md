@@ -25,6 +25,7 @@ English · [Español](README.es.md)
 ## What it does today
 
 - **Brings in your Steam games**, with your hours and your achievements.
+- **Stays up to date on its own.** While it is open, it brings in what you played, and once a day it checks the whole library. You can turn this off in Settings.
 - **Puts the closest ones first.** The shelf starts with the games that are missing the fewest achievements, and then shows the ones at 100%, the ones you have not started and the ones without achievements.
 - **Shows what is missing.** Each game opens with the achievements that you do not have, from the most common to the rarest, and the ones that you do. A secret stays secret until you ask.
 - **Finds anything by its name.** Press <kbd>Ctrl</kbd> <kbd>K</kbd> and write part of the name of a game or an achievement to go straight to it.

@@ -25,6 +25,7 @@ Una app de escritorio gratuita y de código abierto para quienes terminan sus ju
 ## Qué hace hoy
 
 - **Trae tus juegos de Steam**, con tus horas y tus logros.
+- **Se pone al día sola.** Mientras está abierta, trae lo que jugaste, y una vez al día revisa toda la biblioteca. Puedes apagarlo en Ajustes.
 - **Pone primero lo que casi terminas.** El Estante empieza con los juegos a los que les faltan menos logros, y sigue con los que están al 100%, los que no has empezado y los que no tienen logros.
 - **Muestra qué te falta.** Cada juego se abre con los logros que no tienes, del más común al más raro, y con los que ya tienes. Un secreto sigue siendo secreto hasta que lo pides.
 - **Encuentra todo por su nombre.** Oprime <kbd>Ctrl</kbd> <kbd>K</kbd> y escribe parte del nombre de un juego o de un logro para llegar directo a él.
