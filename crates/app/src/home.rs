@@ -26,7 +26,8 @@ use completoad_core::{
     steam::Transport,
 };
 use gpui::{
-    Context, Entity, FocusHandle, KeyBinding, Task, Window, WindowAppearance, actions, prelude::*,
+    Context, Entity, FocusHandle, Focusable, KeyBinding, Task, Window, WindowAppearance, actions,
+    prelude::*,
 };
 
 pub use menu::MENU_WIDTH;
@@ -242,7 +243,7 @@ impl Home {
         let images = cx.new(|_| CoverImages::new(connection.covers.clone()));
         let shelf = cx.new(|cx| ShelfView::new(texts.clone(), images.clone(), cx));
         cx.subscribe_in(&shelf, window, |home, _, shelf::Open(game), window, cx| {
-            home.open_game(game.clone(), window, cx);
+            home.open_game(game.clone(), None, window, cx);
         })
         .detach();
         let mut home = Self {
@@ -340,7 +341,7 @@ impl Home {
     /// What had the focus is not there anymore, and the keyboard does nothing until something has it.
     fn recover_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.screen {
-            Screen::Game(detail) => detail.update(cx, |detail, cx| detail.focus(window, cx)),
+            Screen::Game(detail) => window.focus(&detail.focus_handle(cx), cx),
             _ => window.focus(&self.focus_handle, cx),
         }
     }

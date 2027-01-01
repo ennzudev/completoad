@@ -10,9 +10,9 @@ use completoad_core::{
     shelf::Note,
 };
 use gpui::{
-    AnyElement, AvailableSpace, Bounds, Context, Div, FontWeight, ObjectFit, Pixels, Point, Role,
-    SharedString, Stateful, Text, Toggled, Window, canvas, div, img, list, point, prelude::*, px,
-    relative, size,
+    AnyElement, AvailableSpace, Bounds, Context, Div, FontWeight, Hsla, ObjectFit, Pixels, Point,
+    Rgba, Role, SharedString, Stateful, Text, Toggled, Window, canvas, div, img, list, point,
+    prelude::*, px, relative, size,
 };
 
 use super::{Asked, DetailView, Row, Stop};
@@ -42,6 +42,8 @@ const BETWEEN_ICONS: f32 = 6.;
 /// How tall the bar to jump is.
 pub const JUMP: Pixels = px(46.);
 const AFTER_JUMP: f32 = 8.;
+/// The space above the achievement that is seen in full.
+pub const ABOVE_CHOSEN: Pixels = px(14.);
 
 /// How many icons fit in a row.
 pub fn columns(width: f32) -> usize {
@@ -78,7 +80,7 @@ impl DetailView {
                 let one = self.detail.as_ref().map(|detail| &detail.missing[*index]);
                 one.map_or(0., |one| self.missing_height(one))
             }
-            Row::Chosen => 14. + f32::from(self.chosen_height),
+            Row::Chosen => f32::from(ABOVE_CHOSEN + self.chosen_height),
             Row::Icons(icons) => {
                 let (above, below) = self.around_icons(icons);
                 above + SMALL_ICON + below
@@ -128,7 +130,10 @@ impl DetailView {
             // They are drawn on top of the list, so here there is only their space.
             Row::Jump => div().h(JUMP + px(AFTER_JUMP)).into_any_element(),
             Row::Chosen => match self.chosen_card(cx) {
-                Some(card) => div().pt(px(14.)).child(card.invisible()).into_any_element(),
+                Some(card) => {
+                    let card = card.invisible();
+                    div().pt(ABOVE_CHOSEN).child(card).into_any_element()
+                }
                 None => div().into_any_element(),
             },
             Row::MissingTitle => {
@@ -474,6 +479,7 @@ impl DetailView {
         });
         let icon = self.icon(one.icon.clone(), ICON, cx);
         let icon = icon.debug_selector(|| format!("icon-{}", one.store_id));
+        let is_marked = self.marked.as_ref() == Some(&one.store_id);
         let name = div()
             .child(
                 div()
@@ -496,6 +502,9 @@ impl DetailView {
             .py(px(10.))
             .border_b_1()
             .border_color(colors.line)
+            .when(is_marked, |row| {
+                row.relative().aria_selected(true).child(self.mark(one, cx))
+            })
             .child(icon);
         if self.is_narrow() {
             // What is left of the height of the icon goes to both parts.
@@ -514,6 +523,21 @@ impl DetailView {
                 .child(name.flex_1().min_w_0())
                 .children(rarity.map(|rarity| rarity.flex_none()))
         }
+    }
+
+    /// Goes behind the achievement that the person found.
+    fn mark(&self, one: &Missing, cx: &Context<Self>) -> Div {
+        let mut color = Colors::of(cx).brand;
+        color.a = 0.26;
+        div()
+            .debug_selector(|| format!("marked-{}", one.store_id))
+            .absolute()
+            .inset_0()
+            .left(px(-10.))
+            .right(px(-10.))
+            // Up to the end of the line of the row.
+            .bottom(px(-1.))
+            .bg(color)
     }
 
     fn secret_button(&self, one: &Missing, colors: &Colors, cx: &Context<Self>) -> Div {
@@ -554,27 +578,11 @@ impl DetailView {
             .child(text)
     }
 
-    /// The icon of an achievement, or a trophy if it has none.
     fn icon(&self, path: Option<String>, side: f32, cx: &Context<Self>) -> Div {
-        let colors = Colors::of(cx);
         let picture = self.picture(Kind::Icon, path);
         let shown = |picture: Picture| self.images.read(cx).get(&picture);
-        let icon = div().flex_none().size(px(side)).rounded(px(5.));
-        match picture.map_or(Shown::Nothing, shown) {
-            Shown::Image(image) => icon.child(
-                img(image)
-                    .size_full()
-                    .rounded(px(5.))
-                    .object_fit(ObjectFit::Cover),
-            ),
-            Shown::NotYet => icon.bg(colors.panel),
-            Shown::Nothing => icon
-                .bg(colors.panel)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(brand::icon(Icon::Trophy, colors.muted).size(px(side * 0.54))),
-        }
+        let shown = picture.map_or(Shown::Nothing, shown);
+        icon_of(shown, side, false, &Colors::of(cx))
     }
 
     /// One of the achievements that the person has, only with its icon.
@@ -610,7 +618,8 @@ impl DetailView {
                 })
             })
             .on_click(cx.listener(move |view, _, window, cx| {
-                view.choose(place, cx);
+                view.choose(place);
+                cx.notify();
                 if let Some(handle) = view.handles.get(&Stop::Unlocked) {
                     window.focus(handle, cx);
                 }
@@ -700,7 +709,7 @@ impl DetailView {
 
         let jump = place_of(self, &Row::Jump, px(0.), px(0.));
         let highest = if jump.is_some() { JUMP } else { px(0.) };
-        if let Some(top) = place_of(self, &Row::Chosen, px(14.), highest)
+        if let Some(top) = place_of(self, &Row::Chosen, ABOVE_CHOSEN, highest)
             && let Some(card) = self.chosen_card(cx)
         {
             let one = self.chosen();
@@ -849,6 +858,33 @@ impl DetailView {
                     cover.child(no_cover(name, &self.game.store_id, width, left).rounded(px(0.)))
                 }
             })
+    }
+}
+
+/// The icon of an achievement, or a trophy if it has none.
+fn icon_of(shown: Shown, side: f32, gray: bool, colors: &Colors) -> Div {
+    let color = |color: Rgba| {
+        let color = Hsla::from(color);
+        if gray { color.grayscale() } else { color }
+    };
+    let icon = div().flex_none().size(px(side)).rounded(px(5.));
+    match shown {
+        Shown::Image(image) => icon.child(
+            img(image)
+                .size_full()
+                .rounded(px(5.))
+                .object_fit(ObjectFit::Cover)
+                .grayscale(gray),
+        ),
+        Shown::NotYet => icon.bg(color(colors.panel)),
+        Shown::Nothing => {
+            let trophy = brand::icon(Icon::Trophy, colors.muted).text_color(color(colors.muted));
+            icon.bg(color(colors.panel))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(trophy.size(px(side * 0.54)))
+        }
     }
 }
 

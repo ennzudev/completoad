@@ -773,8 +773,9 @@ fn the_keyboard_chooses_among_the_ones_that_the_person_has(cx: &mut TestAppConte
     let mut all = many(2, 200);
     all[0].secret = Some(true);
     let mut app = App::open(cx, "en", with(pond(), all));
-    app.view
-        .update_in(&mut app.cx, |view, window, cx| view.focus(window, cx));
+    app.view.update_in(&mut app.cx, |view, window, cx| {
+        window.focus(&view.focus_handle(cx), cx);
+    });
     app.tab(true);
     assert_eq!(app.focused(), Some(Stop::Secret("m000".to_owned())));
     app.tab(true);
@@ -846,8 +847,9 @@ fn the_keyboard_reaches_every_secret(cx: &mut TestAppContext) {
         one.secret = Some(true);
     }
     let mut app = App::open(cx, "en", with(pond(), all));
-    app.view
-        .update_in(&mut app.cx, |view, window, cx| view.focus(window, cx));
+    app.view.update_in(&mut app.cx, |view, window, cx| {
+        window.focus(&view.focus_handle(cx), cx);
+    });
     app.tab(true);
     app.tab(true);
     assert_eq!(app.focused(), Some(Stop::ToUnlocked));
@@ -1167,8 +1169,9 @@ fn a_sync_starts_from_here_only_if_it_can(cx: &mut TestAppContext) {
     });
     app.click("detail-sync");
     assert_eq!(asked.take(), 0);
-    app.view
-        .update_in(&mut app.cx, |view, window, cx| view.focus(window, cx));
+    app.view.update_in(&mut app.cx, |view, window, cx| {
+        window.focus(&view.focus_handle(cx), cx);
+    });
     app.tab(true);
     assert_eq!(app.focused(), Some(Stop::Back), "Tab does not stop in it");
 }
@@ -1212,4 +1215,149 @@ fn it_says_so_to_a_screen_reader(cx: &mut TestAppContext) {
         let expected = (expected.0, expected.1.to_owned());
         assert!(roles.contains(&expected), "{expected:?} not in {roles:#?}");
     }
+}
+
+impl App {
+    /// The person found an achievement of the game that is open, or the game itself.
+    fn find(&mut self, id: Option<&str>) {
+        self.view.update(&mut self.cx, |view, cx| {
+            view.show_achievement(id.map(str::to_owned), cx);
+        });
+        // The list moves again once it knows how tall the rows are.
+        for _ in 0..5 {
+            self.cx.run_until_parked_with_frame();
+        }
+    }
+
+    /// The names of the rows that are marked, as a screen reader says them.
+    fn marked(&mut self) -> Vec<String> {
+        self.cx.run_until_parked_with_frame();
+        self.cx.update(|window, _| {
+            let tree = window.last_a11y_tree_update().expect("there was a frame");
+            let nodes = tree.nodes.iter().map(|(_, node)| node);
+            let marked = nodes.filter(|node| node.is_selected() == Some(true));
+            marked
+                .filter_map(|node| Some(node.label()?.split(',').next()?.to_owned()))
+                .collect()
+        })
+    }
+
+    fn offset(&self) -> Pixels {
+        self.view.read_with(&self.cx, |view, _| {
+            view.list.scroll_px_offset_for_scrollbar().y
+        })
+    }
+
+    /// Checks that something is whole, below what is fixed, and says how far it is from the center.
+    #[track_caller]
+    fn off_center(&mut self, selector: &str) -> Pixels {
+        let bounds = self.bounds(selector).expect("it is drawn");
+        let above = self.bounds("jump").map_or(LIST, |bar| bar.bottom());
+        assert!(bounds.top() >= above, "{bounds:?} {above:?}");
+        assert!(bounds.bottom() <= px(640.), "{bounds:?}");
+        (bounds.center().y - (LIST + px(640.)) / 2.).abs()
+    }
+}
+
+#[gpui::test]
+fn a_missing_one_that_was_found_is_marked_in_the_center(cx: &mut TestAppContext) {
+    // The letters are twice as wide as what the list expects.
+    let long = "W".repeat(900);
+    let mut all = many(539, 231);
+    // The ones above it are not as tall as the list expects.
+    for one in &mut all[240..250] {
+        one.description = Some(long.clone());
+    }
+    all[250].secret = Some(true);
+    let mut app = App::open(cx, "en", with(pond(), all));
+    assert_eq!(app.marked(), [""; 0]);
+    for id in ["m538", "m250", "m237", "m020"] {
+        app.find(Some(id));
+        assert!(app.off_center(&format!("marked-{id}")) < px(2.), "{id}");
+        assert_eq!(app.marked(), [format!("Name {id}")]);
+    }
+    // It is still a secret.
+    app.find(Some("m250"));
+    app.sees("Secret, reveal the description of Name m250");
+
+    // The first ones cannot be in the center of a tall window.
+    app.resize(960., 1_000.);
+    app.find(Some("m000"));
+    assert_eq!(app.offset(), px(0.));
+
+    // The mark goes under the line of its row, and a little outside.
+    let mark = app.bounds("marked-m000").unwrap();
+    let icon = app.bounds("icon-m000").unwrap();
+    assert_eq!(mark.left(), icon.left() - px(10.));
+    assert_eq!(mark.right(), px(960. - 32. + 10.));
+
+    // Without another one, there is no mark, and the list stays.
+    app.scroll(Move::PageDown);
+    let before = app.offset();
+    app.find(None);
+    assert_eq!((app.marked().len(), app.offset()), (0, before));
+}
+
+#[gpui::test]
+fn one_that_the_person_has_is_chosen_in_the_center_when_it_is_found(cx: &mut TestAppContext) {
+    let mut app = App::open(cx, "en", with(pond(), many(539, 231)));
+    app.find(Some("m003"));
+    app.find(Some("u230"));
+    app.sees("Name u230, How to u230, Nov 3, 2021, 8:05 AM");
+    assert!(app.off_center("chosen") < px(2.));
+    assert!(app.chosen().iter().all(|one| !one.starts_with("Name ")));
+    assert_eq!(app.marked(), [""; 0]);
+    app.scroll(Move::End);
+    assert!(app.chosen().contains(&"Name u230".to_owned()));
+}
+
+#[gpui::test]
+fn what_was_found_waits_until_the_library_answers(cx: &mut TestAppContext) {
+    let mut app = App::open(cx, "en", with(pond(), many(539, 231)));
+    let open = |app: &mut App, id: &str| {
+        app.view.update(&mut app.cx, |view, cx| {
+            view.detail = None;
+            view.chosen = None;
+            view.arrange(cx);
+            view.read(cx);
+            view.show_achievement(Some(id.to_owned()), cx);
+        });
+        for _ in 0..5 {
+            app.cx.run_until_parked_with_frame();
+        }
+    };
+    open(&mut app, "m538");
+    assert!(app.off_center("marked-m538") < px(2.));
+    open(&mut app, "u230");
+    app.sees("Name u230, How to u230, Nov 3, 2021, 8:05 AM");
+
+    // One that is not there anymore leaves the game as always.
+    open(&mut app, "gone");
+    assert_eq!((app.marked().len(), app.offset()), (0, px(0.)));
+    let chosen = app.view.read_with(&app.cx, |view, _| view.chosen.clone());
+    assert_eq!(chosen.as_deref(), Some("u000"));
+}
+
+#[gpui::test]
+fn the_mark_lasts_until_the_person_gets_it(cx: &mut TestAppContext) {
+    let mut all = many(200, 40);
+    let mut app = App::open(cx, "en", with(pond(), all.clone()));
+    app.find(Some("m150"));
+    let before = app.bounds("marked-m150").unwrap();
+    all[3].progress = Progress::Unlocked { at: Some(NOW) };
+    app.sync(&all);
+    assert_eq!(app.marked(), ["Name m150"]);
+    assert_eq!(app.bounds("marked-m150").unwrap(), before);
+
+    // The person moved the list, and it does not go back.
+    app.scroll(Move::Start);
+    all[4].progress = Progress::Unlocked { at: Some(NOW) };
+    app.sync(&all);
+    assert_eq!(app.offset(), px(0.));
+
+    all[150].progress = Progress::Unlocked { at: Some(NOW) };
+    app.sync(&all);
+    app.resize(960., 20_000.);
+    app.sees("Name m151, How to m151, 84.9% of players have it");
+    assert_eq!(app.marked(), [""; 0]);
 }
