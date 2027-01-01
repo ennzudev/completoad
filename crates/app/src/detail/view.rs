@@ -862,7 +862,7 @@ impl DetailView {
 }
 
 /// The icon of an achievement, or a trophy if it has none.
-fn icon_of(shown: Shown, side: f32, gray: bool, colors: &Colors) -> Div {
+pub fn icon_of(shown: Shown, side: f32, gray: bool, colors: &Colors) -> Div {
     let color = |color: Rgba| {
         let color = Hsla::from(color);
         if gray { color.grayscale() } else { color }

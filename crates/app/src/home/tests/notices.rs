@@ -451,7 +451,7 @@ fn there_is_only_one_notice_and_the_error_goes_first(cx: &mut TestAppContext) {
     app.sees(&[incomplete, "Pond Racer, 1 of 2, Not updated"]);
     assert_eq!(
         app.buttons(),
-        ["Shelf", "Try again", "Hide", "Sync", "Settings"]
+        ["Search", "Shelf", "Try again", "Hide", "Sync", "Settings"]
     );
 
     let games = app.steam.answers.lock().unwrap()["GetOwnedGames"].clone();
@@ -513,12 +513,12 @@ fn the_keyboard_reaches_the_whole_menu(cx: &mut TestAppContext) {
     let mut app = App::synced("en", cx);
     app.sync_with(|steam| steam.answer("GetPlayerAchievements 2", 200, None, ""));
 
-    // Shelf, Try again.
-    app.cx.simulate_keystrokes("tab tab enter");
+    // Search, Shelf, Try again.
+    app.cx.simulate_keystrokes("tab tab tab enter");
     assert_eq!(app.steam.calls()[0], "GetOwnedGames");
-    // The one that started it is not there anymore, so it starts again: Shelf, Try again, Hide,
-    // Sync, Settings.
-    app.cx.simulate_keystrokes("tab tab tab tab tab enter");
+    // The one that started it is not there anymore, so it starts again: Search, Shelf, Try
+    // again, Hide, Sync, Settings.
+    app.cx.simulate_keystrokes("tab tab tab tab tab tab enter");
     app.sees(&["Stores"]);
     // Light, Dark, Same as the system, Change key.
     app.cx.simulate_keystrokes("tab tab enter");
@@ -528,8 +528,8 @@ fn the_keyboard_reaches_the_whole_menu(cx: &mut TestAppContext) {
     // Paste, Save, Cancel.
     app.cx.simulate_keystrokes("tab tab enter");
     app.does_not_see(&["New Steam key"]);
-    // Shelf, Try again, Hide.
-    app.cx.simulate_keystrokes("tab enter tab tab enter");
+    // Search, Shelf, Try again, Hide.
+    app.cx.simulate_keystrokes("tab tab enter tab tab enter");
     app.does_not_see(&["Stores", "1 incomplete game"]);
     app.sees(&["Pond Racer, 1 of 2, Not updated"]);
 }

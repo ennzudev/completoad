@@ -43,6 +43,8 @@ fn dark() -> Dark {
 
 /// What a button of the menu does now.
 enum Use {
+    /// It looks like a field, and opens the search.
+    Search,
     /// It opens the screen that is open.
     Current,
     Free,
@@ -56,6 +58,7 @@ impl Home {
         let background = menu_background(&colors);
         let current = |is_it| if is_it { Use::Current } else { Use::Free };
 
+        let search = self.can_search(cx).then(|| self.search_field(cx));
         let shelf = self.menu_button(
             Action::ShowShelf,
             TextId::MenuShelf,
@@ -89,6 +92,7 @@ impl Home {
                     // The buttons of the window are there.
                     .when(cfg!(target_os = "macos"), |logo| logo.mt(px(22.))),
             )
+            .children(search)
             .child(shelf)
             .child(div().flex_1())
             .children(notice)
@@ -100,6 +104,26 @@ impl Home {
                     .border_color(dark().line)
                     .child(self.sync_button(cx))
                     .child(settings),
+            )
+    }
+
+    fn search_field(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (shortcut, keys) = if cfg!(target_os = "macos") {
+            (TextId::SearchShortcutMac, "Meta+K")
+        } else {
+            (TextId::SearchShortcut, "Control+K")
+        };
+        let label = TextId::SearchField;
+        self.menu_button(Action::Search, label, Icon::Search, Use::Search, cx)
+            .aria_keyshortcuts(keys)
+            .mb(px(12.))
+            .font_weight(FontWeight::NORMAL)
+            .cursor_text()
+            .child(
+                div()
+                    .ml_auto()
+                    .text_size(px(13.))
+                    .child(self.texts.get(shortcut)),
             )
     }
 
@@ -140,11 +164,10 @@ impl Home {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let colors = Colors::of(cx);
-        let is_current = matches!(use_now, Use::Current);
-        let color = if is_current {
-            colors.on_brand
-        } else {
-            dark().text
+        let color = match use_now {
+            Use::Current => colors.on_brand,
+            Use::Search => dark().muted,
+            Use::Free | Use::Off => dark().text,
         };
         let turns = self.syncing.is_some() && matches!(icon, Icon::Sync);
         let icon = brand::icon(icon, color).when(turns, |icon| {
@@ -170,6 +193,11 @@ impl Home {
             .child(icon)
             .child(label)
             .map(|button| match use_now {
+                Use::Search => button
+                    .bg(dark().notice)
+                    .border_1()
+                    .border_color(dark().line)
+                    .hover(|button| button.border_color(dark().muted)),
                 Use::Current => button
                     .aria_selected(true)
                     .bg(colors.brand)

@@ -6,11 +6,12 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, ClipboardKind, ContentMask, Context, CursorStyle, ElementId,
+    App, Bounds, ClipboardItem, ClipboardKind, ContentMask, Context, CursorStyle, Div, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
     GlobalElementId, InspectorElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ShapedLine, SharedString, Style, TextAlign,
-    TextRun, UTF16Selection, Window, actions, div, fill, point, prelude::*, px, relative, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ShapedLine, SharedString, Stateful, Style,
+    TextAlign, TextRun, UTF16Selection, Window, actions, div, fill, point, prelude::FluentBuilder,
+    prelude::*, px, relative, size,
 };
 
 use crate::{colors::Colors, home::ring};
@@ -54,6 +55,8 @@ macro_rules! shortcut {
         }
     };
 }
+
+pub(crate) use shortcut;
 
 pub fn key_bindings() -> impl IntoIterator<Item = KeyBinding> {
     let context = Some(KEY_CONTEXT);
@@ -159,6 +162,15 @@ impl TextField {
             height: px(34.),
             on_panel: true,
             ..self
+        }
+    }
+
+    /// The one of the search, which is drawn with [`Self::with_results`].
+    pub fn in_search(hint: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+        let hint = hint.into();
+        Self {
+            hint: Some(hint.clone()),
+            ..Self::new(hint, cx)
         }
     }
 
@@ -711,63 +723,22 @@ impl Element for Line {
     }
 }
 
-impl Render for TextField {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = Colors::of(cx);
-        let is_focused = self.enabled && self.focus_handle.is_focused(window);
-        let border = if self.on_panel {
-            colors.line
-        } else if self.invalid {
-            colors.error
-        } else if is_focused {
-            colors.text
-        } else {
-            colors.line
-        };
+impl TextField {
+    /// What the keyboard and a screen reader know about it.
+    fn keys(&self, role: Role, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id("text-field")
-            .role(if self.secret {
-                Role::PasswordInput
-            } else {
-                Role::TextInput
-            })
+            .role(role)
             .aria_label(self.label.clone())
             .aria_value(self.shown())
             .when_some(self.hint.clone(), |field, hint| {
                 field.aria_placeholder(hint)
             })
             .aria_disabled(!self.enabled)
-            .flex()
-            .items_center()
-            .w_full()
-            .relative()
-            .h(self.height)
-            .px(px(12.))
-            .border_1()
-            .border_color(border)
-            .rounded(px(6.))
-            .bg(colors.background)
-            .when(self.on_panel && is_focused, |field| {
-                field.shadow(ring(colors.panel, colors.text))
-            })
-            .children(
-                (self.hint.clone())
-                    .filter(|_| self.text.is_empty())
-                    .map(|hint| {
-                        div()
-                            .absolute()
-                            .pl(px(1.))
-                            .text_color(colors.muted)
-                            .child(hint)
-                    }),
-            )
-            .child(Line { field: cx.entity() })
-            .when(!self.enabled, |field| field.text_color(colors.muted))
             .when(self.enabled, |field| {
                 field
                     .key_context(KEY_CONTEXT)
                     .track_focus(&self.focus_handle)
-                    .cursor(CursorStyle::IBeam)
                     .on_action(cx.listener(Self::backspace))
                     .on_action(cx.listener(Self::delete))
                     .on_action(cx.listener(Self::left))
@@ -782,10 +753,94 @@ impl Render for TextField {
                     .on_action(cx.listener(Self::copy))
                     .on_action(cx.listener(Self::cut))
                     .on_action(cx.listener(Self::paste))
+            })
+    }
+
+    /// Puts the text in a box, where the mouse moves the cursor.
+    fn write_in<E: InteractiveElement + ParentElement + Styled + FluentBuilder>(
+        &self,
+        place: E,
+        cx: &mut Context<Self>,
+    ) -> E {
+        let colors = Colors::of(cx);
+        let hint = self.hint.clone().filter(|_| self.text.is_empty());
+        place
+            .flex()
+            .items_center()
+            .w_full()
+            .relative()
+            .children(hint.map(|hint| {
+                div()
+                    .absolute()
+                    .pl(px(1.))
+                    .text_color(colors.muted)
+                    .child(hint)
+            }))
+            .child(Line { field: cx.entity() })
+            .when(!self.enabled, |field| field.text_color(colors.muted))
+            .when(self.enabled, |field| {
+                field
+                    .cursor(CursorStyle::IBeam)
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
                     .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
                     .on_mouse_move(cx.listener(Self::on_mouse_move))
+            })
+    }
+
+    /// The field of the search, and what it finds below. A screen reader only says which one is
+    /// chosen if it is inside of what has the focus.
+    pub fn with_results(
+        &self,
+        results: Option<impl IntoElement>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let line = if self.text.is_empty() {
+            gpui::rgba(0)
+        } else {
+            Colors::of(cx).line
+        };
+        let field = div()
+            .h(px(58.))
+            .px(px(20.))
+            .border_b_1()
+            .border_color(line)
+            .text_size(px(18.));
+        let field = self.write_in(field, cx);
+        self.keys(Role::EditableComboBox, cx)
+            .aria_expanded(results.is_some())
+            .child(field)
+            .children(results)
+    }
+}
+
+impl Render for TextField {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = Colors::of(cx);
+        let is_focused = self.enabled && self.focus_handle.is_focused(window);
+        let border = if self.on_panel {
+            colors.line
+        } else if self.invalid {
+            colors.error
+        } else if is_focused {
+            colors.text
+        } else {
+            colors.line
+        };
+        let role = if self.secret {
+            Role::PasswordInput
+        } else {
+            Role::TextInput
+        };
+        self.write_in(self.keys(role, cx), cx)
+            .h(self.height)
+            .px(px(12.))
+            .border_1()
+            .border_color(border)
+            .rounded(px(6.))
+            .bg(colors.background)
+            .when(self.on_panel && is_focused, |field| {
+                field.shadow(ring(colors.panel, colors.text))
             })
     }
 }

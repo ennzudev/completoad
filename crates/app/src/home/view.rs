@@ -9,7 +9,8 @@ use gpui::{
 };
 
 use super::{
-    Action, ChooseBeside, CloseGame, FocusNext, FocusPrevious, Home, SavedKey, Screen, Scroll,
+    Action, ChooseBeside, CloseGame, FocusNext, FocusPrevious, Home, OpenSearch, SavedKey, Screen,
+    Scroll,
 };
 use crate::{
     brand,
@@ -54,6 +55,7 @@ impl Render for Home {
             }
         };
         let keys = match self.screen {
+            _ if self.searching.is_some() => None,
             Screen::Shelf => Some("Shelf"),
             Screen::Game(_) => Some("Game"),
             _ => None,
@@ -84,6 +86,7 @@ impl Render for Home {
                 }),
             )
             .on_action(cx.listener(|home, _: &CloseGame, window, cx| home.close_game(window, cx)))
+            .on_action(cx.listener(|home, _: &OpenSearch, window, cx| home.open_search(window, cx)))
             .size_full()
             .relative()
             .bg(colors.background)
@@ -93,6 +96,7 @@ impl Render for Home {
             .text_size(px(15.))
             .line_height(relative(1.45))
             .child(content)
+            .children((self.searching.as_ref()).map(|searching| searching.search.clone()))
             .children(title_bar(&self.texts, window, cx))
     }
 }

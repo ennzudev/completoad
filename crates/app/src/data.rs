@@ -12,6 +12,7 @@ use completoad_core::{
     covers::Covers,
     detail::Detail,
     library::{self, Library, Store, SyncState, Theme},
+    search::Search,
     shelf::Shelf,
 };
 
@@ -115,6 +116,19 @@ pub fn read_detail(
     };
     read().map_err(|error| {
         eprintln!("Could not read a game: {error}");
+        Unreadable
+    })
+}
+
+/// Reads every game and achievement in the same way.
+pub fn read_search(folder: Option<&Path>) -> Result<Search, Unreadable> {
+    let read = || -> Result<Search, Box<dyn Error>> {
+        let folder = folder.ok_or("there is no folder")?;
+        let library = Library::open(&folder.join(LIBRARY_FILE))?;
+        Ok(Search::read(&library)?)
+    };
+    read().map_err(|error| {
+        eprintln!("Could not read the library: {error}");
         Unreadable
     })
 }

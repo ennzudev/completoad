@@ -42,7 +42,7 @@ fn while_it_works_it_says_how_far_it_is(cx: &mut TestAppContext) {
     app.sees(&BOTH_GAMES);
     app.does_not_see(&["Sync", "Cancel"]);
     app.click("menu-sync");
-    app.cx.simulate_keystrokes("tab tab enter");
+    app.cx.simulate_keystrokes("tab tab tab enter");
     app.sees(&["Stores", "Bringing in your games"]);
     for button in ["sync", "change-key"] {
         app.click(button);
@@ -142,7 +142,7 @@ fn it_opens_with_what_it_already_has(cx: &mut TestAppContext) {
     });
     app.sees(&["No achievements 1,002", "Game 0000"]);
     app.does_not_see(&["There are no games here yet.", "Error"]);
-    assert_eq!(app.buttons(), ["Shelf", "Sync", "Settings"]);
+    assert_eq!(app.buttons(), ["Search", "Shelf", "Sync", "Settings"]);
     assert!(app.steam.calls().is_empty(), "it does not start on its own");
 }
 
@@ -167,7 +167,7 @@ fn it_continues_with_the_games_that_are_left(cx: &mut TestAppContext) {
 
     app.click("notice-button");
     app.sees(&["Game 2, 1 of 2", "Game 1, 2 of 2"]);
-    assert_eq!(app.buttons(), ["Shelf", "Sync", "Settings"]);
+    assert_eq!(app.buttons(), ["Search", "Shelf", "Sync", "Settings"]);
     let calls = app.steam.calls();
     assert!(!calls.contains(&"GetOwnedGames".to_owned()), "{calls:?}");
 }
@@ -216,7 +216,10 @@ fn an_error_halfway_leaves_the_rest_for_later(cx: &mut TestAppContext) {
         app.click("menu-sync");
         app.sees(&[one_left, detail]);
         app.sees(&BOTH_GAMES);
-        assert_eq!(app.buttons(), ["Shelf", "Continue", "Sync", "Settings"]);
+        assert_eq!(
+            app.buttons(),
+            ["Search", "Shelf", "Continue", "Sync", "Settings"]
+        );
 
         app.steam.calls();
         app.click("notice-button");
@@ -292,7 +295,7 @@ fn an_error_before_the_new_list_does_not_offer_the_old_one(cx: &mut TestAppConte
                 "it asks for the list"
             );
             app.sees(&BOTH_GAMES);
-            assert_eq!(app.buttons(), ["Shelf", "Sync", "Settings"]);
+            assert_eq!(app.buttons(), ["Search", "Shelf", "Sync", "Settings"]);
         }
     }
 }

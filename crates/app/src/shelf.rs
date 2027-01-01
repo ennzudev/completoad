@@ -635,7 +635,7 @@ impl ShelfView {
     }
 }
 
-fn cover_of(game: &ShelfGame) -> Option<Picture> {
+pub fn cover_of(game: &ShelfGame) -> Option<Picture> {
     Some(Picture {
         kind: Kind::Cover,
         store: game.store,
@@ -669,27 +669,29 @@ fn element_id(game: &ShelfGame) -> SharedString {
     SharedString::from(format!("{store}-{}", game.store_id))
 }
 
-/// The name of a game over a color, which is always the same one for the same game.
+/// The name of a game over its color.
 pub fn no_cover(name: &str, store_id: &str, width: f32, gray: bool) -> Div {
-    let color = rgb(color_of(store_id));
-    let color = if gray {
-        gpui::Hsla::from(color).grayscale()
-    } else {
-        color.into()
-    };
-    div()
-        .size_full()
+    plain_cover(store_id, gray)
         .flex()
         .items_end()
         .p(px(width * 0.09))
-        .rounded(px(6.))
-        .bg(color)
         .text_color(gpui::white())
         .font_family(brand::TITLE_FONT)
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(px(width * 0.15))
         .line_height(relative(1.1))
         .child(div().min_w_0().child(name.to_owned()))
+}
+
+/// A color, which is always the same one for the same game.
+pub fn plain_cover(store_id: &str, gray: bool) -> Div {
+    let color = rgb(color_of(store_id));
+    let color = if gray {
+        gpui::Hsla::from(color).grayscale()
+    } else {
+        color.into()
+    };
+    div().size_full().rounded(px(6.)).bg(color)
 }
 
 fn color_of(store_id: &str) -> u32 {

@@ -5,6 +5,8 @@
 
 mod view;
 
+pub use view::icon_of;
+
 #[cfg(test)]
 pub mod tests;
 

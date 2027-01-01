@@ -10,6 +10,7 @@ mod game;
 mod key;
 mod menu;
 mod notice;
+mod search;
 mod settings;
 mod sync;
 mod view;
@@ -37,6 +38,7 @@ use closed::Closed;
 use connect::{Back, Connect};
 use key::{KeyForm, SavedKey};
 use notice::Stopped;
+use search::Searching;
 use sync::Syncing;
 
 use crate::{
@@ -46,13 +48,13 @@ use crate::{
     detail::{DetailView, Revealed},
     rows::{self, Move},
     shelf::{self, ShelfView},
-    text_field::{self, TextField},
+    text_field::{self, TextField, shortcut},
 };
 
 /// Where Steam gives a person their key.
 const KEY_PAGE: &str = "https://steamcommunity.com/dev/apikey";
 
-actions!(home, [FocusNext, FocusPrevious, CloseGame]);
+actions!(home, [FocusNext, FocusPrevious, CloseGame, OpenSearch]);
 
 /// Moves the list of the screen with the keyboard.
 #[derive(Clone, PartialEq, gpui::Action)]
@@ -69,6 +71,7 @@ pub fn key_bindings() -> impl IntoIterator<Item = KeyBinding> {
     [
         KeyBinding::new("tab", FocusNext, None),
         KeyBinding::new("shift-tab", FocusPrevious, None),
+        KeyBinding::new(shortcut!("k"), OpenSearch, None),
         scroll("up", Move::Up),
         scroll("down", Move::Down),
         scroll("pageup", Move::PageUp),
@@ -108,6 +111,7 @@ pub struct Home {
     revealed: Revealed,
     key: SavedKey,
     screen: Screen,
+    searching: Option<Searching>,
     syncing: Option<Syncing>,
     stopped: Option<Stopped>,
     /// Whether the person does not want to see that some games are incomplete.
@@ -137,6 +141,7 @@ enum Screen {
 /// What each button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
+    Search,
     ShowShelf,
     ShowSettings,
     /// Opens the screen that connects Steam, from the shelf.
@@ -176,6 +181,7 @@ impl Action {
     /// The id of its button and what it says, except in a notice.
     fn button(self) -> (&'static str, TextId) {
         match self {
+            Self::Search => ("menu-search", TextId::SearchField),
             Self::ShowShelf => ("menu-shelf", TextId::MenuShelf),
             Self::ShowSettings => ("menu-settings", TextId::MenuSettings),
             Self::ConnectSteam => ("connect-steam", TextId::ButtonConnectSteam),
@@ -223,7 +229,10 @@ impl Home {
         window.focus(&focus_handle, cx);
         // It is called while the window is drawn, which cannot ask to be drawn again until it ends.
         cx.on_focus_lost(window, |_, window, cx| {
-            cx.defer_in(window, Self::recover_focus);
+            cx.defer_in(window, |home, window, cx| match &home.searching {
+                Some(searching) => window.focus(&searching.search.focus_handle(cx), cx),
+                None => home.recover_focus(window, cx),
+            });
         })
         .detach();
 
@@ -257,6 +266,7 @@ impl Home {
             last_sync: SyncState::default(),
             key: SavedKey::Reading,
             screen: Screen::Shelf,
+            searching: None,
             syncing: None,
             stopped: None,
             incomplete_hidden: false,
@@ -323,7 +333,7 @@ impl Home {
     /// Changes the screen, and moves the focus to where the person has something to do.
     fn show(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
         self.go_to(screen, window, cx);
-        window.focus(&self.focus_handle, cx);
+        self.focus(self.focus_handle.clone(), window, cx);
         if let Screen::Connect(connect) = &self.screen {
             self.prepare_fields(connect, window, cx);
         }
@@ -340,10 +350,11 @@ impl Home {
 
     /// What had the focus is not there anymore, and the keyboard does nothing until something has it.
     fn recover_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match &self.screen {
-            Screen::Game(detail) => window.focus(&detail.focus_handle(cx), cx),
-            _ => window.focus(&self.focus_handle, cx),
-        }
+        let handle = match &self.screen {
+            Screen::Game(detail) => detail.focus_handle(cx),
+            _ => self.focus_handle.clone(),
+        };
+        self.focus(handle, window, cx);
     }
 
     /// A field that changes is no longer the one that had a problem.
@@ -386,6 +397,9 @@ impl Home {
 
     /// Moves the focus with Tab. A screen with a list knows what goes next even if it is not drawn.
     fn move_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.searching.is_some() {
+            return;
+        }
         match &self.screen {
             Screen::Shelf => self
                 .shelf
@@ -408,6 +422,7 @@ impl Home {
 
     fn run(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
+            Action::Search => self.open_search(window, cx),
             Action::ShowShelf => self.go_to(Screen::Shelf, window, cx),
             Action::ShowSettings => self.go_to(Screen::Settings, window, cx),
             Action::ConnectSteam | Action::OpenConnect | Action::ClearKey => {

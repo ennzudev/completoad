@@ -10,6 +10,7 @@ mod detail;
 mod home;
 mod rows;
 mod scrollbar;
+mod search;
 mod shelf;
 mod text_field;
 mod title_bar;
@@ -34,6 +35,7 @@ fn main() {
 
 fn open_home(cx: &mut App) {
     cx.bind_keys(home::key_bindings());
+    cx.bind_keys(search::key_bindings());
     cx.bind_keys(text_field::key_bindings());
     brand::add_fonts(cx);
 

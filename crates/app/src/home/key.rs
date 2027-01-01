@@ -122,7 +122,7 @@ impl Home {
         self.key_form = None;
         self.new_key_field
             .update(cx, |field, cx| field.set_text("", cx));
-        window.focus(&self.focus_handle, cx);
+        self.focus(self.focus_handle.clone(), window, cx);
         cx.notify();
     }
 
@@ -138,7 +138,7 @@ impl Home {
             } else {
                 self.new_key_field.focus_handle(cx)
             };
-            window.focus(&focus, cx);
+            self.focus(focus, window, cx);
         }
         self.key_form = Some(form);
         cx.notify();
