@@ -142,8 +142,9 @@ pub fn save_theme(folder: &Path, theme: Theme) -> Result<(), library::Error> {
 #[cfg(test)]
 mod tests {
     use completoad_core::{
-        covers::{Download, Picture},
+        covers::{Download, Downloaded, Picture},
         i18n::{TextId, Texts},
+        library::Timestamp,
         steam::{Failure, Request, Response, Transport},
     };
     use gpui::TestAppContext;
@@ -180,7 +181,7 @@ mod tests {
     }
 
     impl Download for NoSteam {
-        fn download(&self, picture: &Picture) -> Option<Vec<u8>> {
+        fn download(&self, picture: &Picture, _: Option<Timestamp>) -> Downloaded {
             panic!("nobody expected {picture:?}");
         }
     }

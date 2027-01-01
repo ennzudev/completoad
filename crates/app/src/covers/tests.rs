@@ -7,7 +7,7 @@ use std::{
 };
 
 use completoad_core::{
-    covers::Kind,
+    covers::{Downloaded, Kind},
     i18n::Texts,
     library::{Details, Library, ListedGame, Store, Timestamp},
     shelf::Shelf,
@@ -22,15 +22,15 @@ use crate::{colors::Colors, rows::Move, shelf::ShelfView};
 /// Gives the same image for each path, except the ones that a test breaks.
 #[derive(Default)]
 pub struct FakeServer {
-    broken: Mutex<HashMap<String, Option<Vec<u8>>>>,
+    broken: Mutex<HashMap<String, Downloaded>>,
     asked: Mutex<Vec<String>>,
 }
 
 impl Download for FakeServer {
-    fn download(&self, picture: &Picture) -> Option<Vec<u8>> {
+    fn download(&self, picture: &Picture, _: Option<Timestamp>) -> Downloaded {
         self.asked.lock().unwrap().push(picture.path.clone());
         let broken = self.broken.lock().unwrap().get(&picture.path).cloned();
-        broken.unwrap_or_else(|| Some(png(20, 30)))
+        broken.unwrap_or_else(|| Downloaded::Image(png(20, 30)))
     }
 }
 
@@ -41,6 +41,10 @@ impl FakeServer {
     }
 
     pub fn breaks(&self, path: &str, answer: Option<Vec<u8>>) {
+        self.answers(path, answer.map_or(Downloaded::Nothing, Downloaded::Image));
+    }
+
+    fn answers(&self, path: &str, answer: Downloaded) {
         self.broken.lock().unwrap().insert(path.to_owned(), answer);
     }
 
@@ -344,6 +348,37 @@ fn the_one_before_is_seen_until_the_new_one_arrives(cx: &mut TestAppContext) {
     assert_eq!(app.sees(&new), "image");
     assert_ne!(app.images()[0].1.id, old[0].1.id);
     assert_eq!(app.in_folder(), 1);
+}
+
+#[gpui::test]
+fn a_cover_that_only_has_another_mark_is_asked_about_once(cx: &mut TestAppContext) {
+    let mut app = App::new(cx, 1);
+    let marked = Picture {
+        path: path(0).replace("?t=1", "?t=2"),
+        ..cover(0)
+    };
+    app.server.answers(&marked.path, Downloaded::NotChanged);
+    app.server.asked();
+    let want = |app: &mut App, wanted: Vec<Wanted>| {
+        app.images.update_in(&mut app.cx, |images, window, cx| {
+            images.show(Place::Detail, wanted, window, cx);
+        });
+        app.cx.run_until_parked_with_frame();
+    };
+    let wanted = Wanted {
+        picture: marked.clone(),
+        size: gpui::size(20, 30),
+    };
+    want(&mut app, vec![wanted.clone()]);
+    assert_eq!(app.sees(&marked), "image");
+    assert_eq!(app.server.asked(), [marked.path.as_str()]);
+    assert_eq!(app.in_folder(), 1);
+
+    app.try_again();
+    want(&mut app, Vec::new());
+    want(&mut app, vec![wanted]);
+    assert_eq!(app.sees(&marked), "image");
+    assert!(app.server.asked().is_empty());
 }
 
 #[gpui::test]

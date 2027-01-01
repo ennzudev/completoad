@@ -4,14 +4,22 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    time::{Duration, UNIX_EPOCH},
 };
 
-use crate::{library::Store, steam::Http};
+use crate::{
+    library::{Store, Timestamp},
+    steam::Http,
+};
 
 const STEAM_SERVER: &str = "https://shared.steamstatic.com";
 
 /// The images of Steam take less than one.
 const LARGEST_IMAGE: u64 = 5 * 1024 * 1024;
+
+/// The clock of this computer can be ahead of the one of the server. Without this, an image that
+/// changed right after it was downloaded would seem to be the same one.
+const MARGIN: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What the name of a file ends in until it has the whole image.
 const PART: &str = ".part";
@@ -55,6 +63,14 @@ impl Picture {
         self.prefix() + &safe(&self.path)
     }
 
+    /// Whether a file is this same image with another mark, such as `?t=1700000000`. Steam changes
+    /// the mark of a game when anything in its page changes, and most of the time its images do not.
+    fn is_the_same_in(&self, file: &str) -> bool {
+        let path = self.path.split('?').next().unwrap_or_default();
+        let rest = file.strip_prefix(&(self.prefix() + &safe(path)));
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
+    }
+
     /// Where it is, in full.
     fn address(&self) -> String {
         let folder = match self.kind {
@@ -92,15 +108,33 @@ pub struct Brought<T> {
     pub not_saved: Option<io::Error>,
 }
 
+/// What the server says about an image.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Downloaded {
+    Image(Vec<u8>),
+    /// It is the one that it was on the date of the question.
+    NotChanged,
+    /// It did not arrive whole, or the server does not have it.
+    Nothing,
+}
+
+/// The same image as the one that is asked for, but saved with another mark.
+struct Before<T> {
+    image: T,
+    name: String,
+    /// It changed after this only if it is not the same anymore.
+    since: Timestamp,
+}
+
 /// The server of the images. It has no way to receive the key of a person.
 pub trait Download: Send + Sync {
-    /// What the server has for an image, or `None` if it did not arrive whole.
-    fn download(&self, picture: &Picture) -> Option<Vec<u8>>;
+    /// Asks for an image, or only for one that changed after a date.
+    fn download(&self, picture: &Picture, since: Option<Timestamp>) -> Downloaded;
 }
 
 impl Download for Http {
-    fn download(&self, picture: &Picture) -> Option<Vec<u8>> {
-        self.file(&picture.address(), LARGEST_IMAGE)
+    fn download(&self, picture: &Picture, since: Option<Timestamp>) -> Downloaded {
+        self.file(&picture.address(), since, LARGEST_IMAGE)
     }
 }
 
@@ -164,15 +198,33 @@ impl Covers {
 
     /// Brings an image from the server and, if it opens, saves it instead of the one that the game
     /// had before. `None` if the server does not have it, or if it did not arrive whole.
+    ///
+    /// If the one before only has another mark, the server does not send it again unless it changed.
     pub fn download<T>(
         &self,
         picture: &Picture,
         server: &dyn Download,
         open: impl Fn(&[u8]) -> Option<T>,
     ) -> Option<Brought<T>> {
-        let bytes = server.download(picture).filter(|image| is_whole(image))?;
-        let image = open(&bytes)?;
-        let saved = self.save(picture, &bytes);
+        let before = self.with_another_mark(picture, &open);
+        let since = before.as_ref().map(|before| before.since);
+        let (image, saved) = match server.download(picture, since) {
+            Downloaded::Image(bytes) => {
+                let image = Some(&bytes).filter(|image| is_whole(image));
+                (
+                    image.and_then(|image| open(image))?,
+                    self.save(picture, &bytes),
+                )
+            }
+            Downloaded::NotChanged => {
+                let Before { image, name, .. } = before?;
+                let folder = self.folder(picture);
+                // It keeps the date of when it was downloaded.
+                let renamed = fs::rename(folder.join(name), folder.join(picture.file()));
+                (image, renamed)
+            }
+            Downloaded::Nothing => return None,
+        };
         if saved.is_ok() {
             for old in self.others(picture) {
                 delete(self.folder(picture), &old);
@@ -182,6 +234,27 @@ impl Covers {
             image,
             not_saved: saved.err(),
         })
+    }
+
+    /// The image that is saved with another mark, if it opens.
+    fn with_another_mark<T>(
+        &self,
+        picture: &Picture,
+        open: impl Fn(&[u8]) -> Option<T>,
+    ) -> Option<Before<T>> {
+        let folder = self.folder(picture);
+        self.others(picture)
+            .filter(|name| picture.is_the_same_in(name))
+            .find_map(|name| {
+                let file = folder.join(&name);
+                let saved_at = fs::metadata(&file).ok()?.modified().ok()?;
+                let since = saved_at.checked_sub(MARGIN)?.duration_since(UNIX_EPOCH);
+                let since = Timestamp(since.ok()?.as_secs().cast_signed());
+                let bytes = fs::read(&file).ok()?;
+                let image = Some(&bytes).filter(|image| is_whole(image));
+                let image = open(image?)?;
+                Some(Before { image, name, since })
+            })
     }
 
     /// The file has its name once it is whole, so an app that closes halfway does not leave half an
@@ -312,7 +385,8 @@ mod tests {
             key: Some(&key),
         };
         server.send(&request).unwrap();
-        assert_eq!(server.download(&cover()), Some(b"image".to_vec()));
+        let image = Downloaded::Image(b"image".to_vec());
+        assert_eq!(server.download(&cover(), None), image);
     }
 
     #[test]
@@ -368,22 +442,50 @@ mod tests {
     fn only_a_whole_answer_is_a_cover() {
         let size = |size: u64| {
             server(move |_| ok(Body::builder().reader(io::repeat(0).take(size))))
-                .download(&cover())
-                .map(|image| image.len() as u64)
+                .download(&cover(), None)
         };
-        assert_eq!(size(LARGEST_IMAGE), Some(LARGEST_IMAGE));
-        assert_eq!(size(LARGEST_IMAGE + 1), None, "it is too large");
+        assert_eq!(
+            size(LARGEST_IMAGE),
+            Downloaded::Image(vec![0; LARGEST_IMAGE as usize])
+        );
+        let too_large = size(LARGEST_IMAGE + 1);
+        assert!(too_large == Downloaded::Nothing, "it is too large");
 
         let cut = server(|_| ok(Body::builder().reader(Cut(false))));
-        assert_eq!(cut.download(&cover()), None);
-        for status in [301, 404, 500] {
+        assert_eq!(cut.download(&cover(), None), Downloaded::Nothing);
+        // Nobody asked whether it changed.
+        for status in [301, 304, 404, 500] {
             let other = server(move |_| {
                 let body = Body::builder().data("Something else");
                 Ok(Received::builder().status(status).body(body)?)
             });
-            assert_eq!(other.download(&cover()), None, "{status}");
+            let answer = other.download(&cover(), None);
+            assert_eq!(answer, Downloaded::Nothing, "{status}");
         }
         let offline = server(|_| Err(ureq::Error::HostNotFound));
-        assert_eq!(offline.download(&cover()), None);
+        assert_eq!(offline.download(&cover(), None), Downloaded::Nothing);
+    }
+
+    #[test]
+    fn a_date_asks_only_for_what_changed_since_then() {
+        let since = Some(Timestamp(784_111_777));
+        for (status, expected) in [
+            (200, Downloaded::Image(b"new".to_vec())),
+            (304, Downloaded::NotChanged),
+            (412, Downloaded::Nothing),
+        ] {
+            let server = server(move |sent| {
+                let header = &sent.headers()["if-modified-since"];
+                assert_eq!(header, "Sun, 06 Nov 1994 08:49:37 GMT");
+                let body = Body::builder().data(if status == 200 { "new" } else { "" });
+                Ok(Received::builder().status(status).body(body)?)
+            });
+            assert_eq!(server.download(&cover(), since), expected, "{status}");
+        }
+        let without = server(|sent| {
+            assert!(!sent.headers().contains_key("if-modified-since"));
+            ok(Body::builder().data("image"))
+        });
+        assert_ne!(without.download(&cover(), None), Downloaded::Nothing);
     }
 }
