@@ -1339,6 +1339,76 @@ fn what_was_found_waits_until_the_library_answers(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_last_one_that_was_found_waits_until_the_game_can_be_read(cx: &mut TestAppContext) {
+    let mut app = App::open(cx, "en", with(pond(), many(539, 231)));
+    let folder = app.folder.path().to_owned();
+    let break_it = |app: &mut App| {
+        // A folder where there is nothing to read.
+        let elsewhere = app.folder.path().join("library.db");
+        app.view.update(&mut app.cx, |view, cx| {
+            view.folder = Some(elsewhere);
+            view.read(cx);
+        });
+        app.sees("Completoad could not open your library");
+    };
+    let try_again = |app: &mut App| {
+        let folder = Some(folder.clone());
+        app.view.update(&mut app.cx, |view, _| view.folder = folder);
+        app.click("read-again");
+        for _ in 0..5 {
+            app.cx.run_until_parked_with_frame();
+        }
+    };
+
+    break_it(&mut app);
+    app.find(Some("u230"));
+    app.find(Some("m300"));
+    // It fails again.
+    app.click("read-again");
+    app.sees("Completoad could not open your library");
+    try_again(&mut app);
+    assert!(app.off_center("marked-m300") < px(2.));
+    let chosen = |app: &App| app.view.read_with(&app.cx, |view, _| view.chosen.clone());
+    assert_eq!(chosen(&app).as_deref(), Some("u000"));
+
+    // The game itself leaves none waiting.
+    break_it(&mut app);
+    app.find(Some("m300"));
+    app.find(None);
+    try_again(&mut app);
+    assert_eq!((app.marked().len(), app.offset()), (0, px(0.)));
+}
+
+#[gpui::test]
+fn what_was_found_waits_until_the_game_has_its_achievements(cx: &mut TestAppContext) {
+    for (state, is_incomplete) in [
+        ("Achievements not brought in yet", true),
+        ("This game has no achievements.", false),
+    ] {
+        for (id, place) in [("m538", "marked-m538"), ("u230", "chosen")] {
+            let mut app = App::open(cx, "en", |library| {
+                if is_incomplete {
+                    library.start_sync(Store::Steam, "me", &[pond()]).unwrap();
+                    library.leave_incomplete(Store::Steam, "10").unwrap();
+                } else {
+                    save(library, &pond(), &[]);
+                }
+            });
+            app.sees(state);
+            // A sync saved them, and the search saw them before the game did.
+            save(&mut app.library, &pond(), &many(539, 231));
+            app.find(Some(id));
+            app.sees(state);
+            app.view.update(&mut app.cx, |view, cx| view.read(cx));
+            for _ in 0..5 {
+                app.cx.run_until_parked_with_frame();
+            }
+            assert!(app.off_center(place) < px(2.), "{state}, {id}");
+        }
+    }
+}
+
+#[gpui::test]
 fn the_mark_lasts_until_the_person_gets_it(cx: &mut TestAppContext) {
     let mut all = many(200, 40);
     let mut app = App::open(cx, "en", with(pond(), all.clone()));

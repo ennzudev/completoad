@@ -812,6 +812,43 @@ fn a_library_that_cannot_be_read_can_be_tried_again(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_achievement_waits_until_its_game_can_be_read(cx: &mut TestAppContext) {
+    for (written, name) in [
+        ("missing 538", "Missing 538, How to m538"),
+        ("got 230", "Got 230, How to u230"),
+    ] {
+        let mut app = open(cx, long_game);
+        app.click("cover-steam-1");
+        // So that nothing has the file open.
+        app.home.update(&mut app.cx, |home, _| home.library = None);
+        app.break_library(true);
+        app.home
+            .update(&mut app.cx, |home, cx| home.read_game_again(cx));
+        app.sees(&[NOT_OPENED]);
+
+        // The library is back, but the game has not been read again.
+        app.break_library(false);
+        app.look_for(written);
+        app.press("enter");
+        assert!(!app.is_searching());
+        app.sees(&[NOT_OPENED]);
+        app.click("read-again");
+        for _ in 0..5 {
+            app.cx.run_until_parked_with_frame();
+        }
+        app.does_not_see(&[NOT_OPENED]);
+        let place = match written {
+            "got 230" => "chosen",
+            _ => "marked-m538",
+        };
+        let place = app.at(place);
+        assert!(place.top() >= app.at("jump").bottom(), "{place:?}");
+        assert!(place.bottom() <= px(640.), "{place:?}");
+        assert!(app.shown().iter().any(|text| text.starts_with(name)));
+    }
+}
+
+#[gpui::test]
 fn while_it_reads_the_library_it_says_nothing(cx: &mut TestAppContext) {
     let mut app = open(cx, games(3));
     let write = |app: &mut App, text: &str| {

@@ -80,7 +80,7 @@ pub struct DetailView {
     revealed: Revealed,
     /// The achievement that is seen in full, among the ones that the person has.
     chosen: Option<String>,
-    /// The achievement that the person found, until the library says where it is.
+    /// The achievement that the person found, until the list has where to show it.
     found: Option<String>,
     /// The same, once it is among the ones that are missing.
     marked: Option<String>,
@@ -265,9 +265,12 @@ impl DetailView {
     }
 
     /// Leaves in the center the achievement that the person found. One that the person has is the
-    /// one that is seen in full, and one that is missing is marked.
+    /// one that is seen in full, and one that is missing is marked. It waits while the list has no
+    /// achievements, such as when the game could not be read.
     fn show_found(&mut self) {
-        let Some(detail) = &self.detail else {
+        let mut rows = self.rows.iter();
+        let has_any = rows.any(|row| matches!(row, Row::Missing(_) | Row::Chosen));
+        let (Some(detail), true) = (&self.detail, has_any) else {
             return;
         };
         let Some(id) = self.found.take() else {
