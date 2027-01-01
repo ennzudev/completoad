@@ -1,7 +1,7 @@
 //! How someone opens a game from the shelf, comes back, and what a sync changes meanwhile.
 
 use completoad_core::{
-    library::{self, Achievement, Timestamp},
+    library::{self, Achievement},
     shelf::Shelf,
     steam::{Finished, Progress},
 };
@@ -70,7 +70,7 @@ fn with_a_new_game(library: &mut Library) {
             .finish_game(Store::Steam, game, &all, Timestamp(1_700_000_000))
             .unwrap();
     }
-    library.leave_incomplete(Store::Steam, "4").unwrap();
+    library.leave_incomplete(Store::Steam, "4", NOW).unwrap();
 }
 
 fn with_playtime(count: u32) -> Vec<ListedGame> {
@@ -390,7 +390,7 @@ fn a_game_that_arrives_incomplete_says_so(cx: &mut TestAppContext) {
     library
         .start_sync(Store::Steam, ACCOUNT, &listed(3))
         .unwrap();
-    library.leave_incomplete(Store::Steam, "2").unwrap();
+    library.leave_incomplete(Store::Steam, "2", NOW).unwrap();
     let not_updated = "It was not updated in the last sync. You see what was saved last.";
     app.does_not_see(&[not_updated]);
     app.finished(Finished::Incomplete(listed(2).remove(1)));
@@ -431,7 +431,7 @@ fn a_new_game_is_still_there_if_the_sync_stops_before_it(cx: &mut TestAppContext
         library
             .start_sync(Store::Steam, ACCOUNT, &listed(2))
             .unwrap();
-        library.leave_incomplete(Store::Steam, "2").unwrap();
+        library.leave_incomplete(Store::Steam, "2", NOW).unwrap();
     };
     let mut app = App::open(cx, Some(KEY), with_a_new_one);
     app.steam.fail("GetGameAchievements", Failure::Offline);
@@ -467,7 +467,7 @@ fn a_game_that_is_nowhere_goes_back_to_the_shelf(cx: &mut TestAppContext) {
         library
             .start_sync(Store::Steam, ACCOUNT, &listed(3))
             .unwrap();
-        library.leave_incomplete(Store::Steam, "3").unwrap();
+        library.leave_incomplete(Store::Steam, "3", NOW).unwrap();
     });
     app.click("cover-steam-3");
     app.sees(&["Game 3", NOT_BROUGHT_IN]);
@@ -693,7 +693,7 @@ fn a_new_game_comes_back(cx: &mut TestAppContext, achievements: &[Achievement]) 
                 )
                 .unwrap();
         }
-        library.leave_incomplete(Store::Steam, "61").unwrap();
+        library.leave_incomplete(Store::Steam, "61", NOW).unwrap();
     });
     app.click("cover-steam-61");
     app.press("escape");

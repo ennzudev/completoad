@@ -57,7 +57,7 @@ impl Folder {
 
     fn leave_incomplete(&mut self, game: &ListedGame) {
         self.library
-            .leave_incomplete(Store::Steam, &game.store_id)
+            .leave_incomplete(Store::Steam, &game.store_id, NOW)
             .unwrap();
     }
 
@@ -334,4 +334,28 @@ fn a_game_that_arrives_leaves_the_shelf_as_if_it_was_read_again() {
     folder.bring(four, 0, 0, LAST);
     shelf.update(saved(&folder, four));
     assert_eq!(shelf.sections(), folder.shelf().sections());
+}
+
+#[test]
+fn a_game_that_is_incomplete_again_is_only_once() {
+    let mut folder = Folder::new();
+    let [old, new] = ["Old", "New"].map(|name| listed(name, Some(3)));
+    let games = [old.clone(), new.clone()];
+    folder.sync(&games);
+    folder.bring(&old, 1, 4, LAST);
+    folder.sync(&games);
+    folder.leave_incomplete(&old);
+    folder.leave_incomplete(&new);
+
+    folder.sync(&games);
+    let mut shelf = folder.shelf();
+    let before = shelf.sections();
+    assert_eq!(folder.only("Old").note, Some(Note::NotUpdated));
+    assert_eq!(folder.only("New").note, Some(Note::NotBroughtIn));
+    for game in [old, new] {
+        folder.leave_incomplete(&game);
+        shelf.update(Finished::Incomplete(game));
+        assert_eq!(shelf.sections(), before);
+        assert_eq!(shelf.sections(), folder.shelf().sections());
+    }
 }

@@ -4,7 +4,7 @@
 /// <https://partner.steamgames.com/doc/store/localization/languages>.
 ///
 /// It also has the other tags that some of them are known by, which are not in that list.
-pub const STEAM_LANGUAGES: &[(&str, &str)] = &[
+const STEAM_LANGUAGES: &[(&str, &str)] = &[
     ("ar", "arabic"),
     ("bg", "bulgarian"),
     ("cs", "czech"),

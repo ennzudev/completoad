@@ -25,7 +25,7 @@ use crate::library::{
 };
 
 pub use identity::{Key, Profile};
-pub use language::{STEAM_LANGUAGES, steam_language};
+pub use language::steam_language;
 pub use sync::{Finished, Progress};
 pub use transport::{Failure, Http, Request, Response, Transport};
 
@@ -117,6 +117,20 @@ impl fmt::Display for Error {
 }
 
 impl error::Error for Error {}
+
+impl Error {
+    /// Whether it can be only about the game that it was asked about, and another one can work.
+    fn is_about_a_game(&self) -> bool {
+        match self {
+            Self::ProfilePrivate | Self::Unexpected { .. } | Self::NoAnswer { .. } => true,
+            Self::KeyRejected { .. }
+            | Self::ProfileNotFound
+            | Self::Offline { .. }
+            | Self::Busy { .. }
+            | Self::Library(_) => false,
+        }
+    }
+}
 
 impl From<library::Error> for Error {
     fn from(error: library::Error) -> Self {

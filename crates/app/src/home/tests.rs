@@ -11,7 +11,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 use completoad_core::{
     covers::{Covers, Picture},
-    library::{Details, ListedGame, Store},
+    library::{Details, ListedGame, Store, Timestamp},
     steam::{Failure, Key, Request, Response},
 };
 use futures::FutureExt;
@@ -28,6 +28,8 @@ const OTHER_KEY: &str = "FEDCBA9876543210FEDCBA9876543210";
 const ACCOUNT: &str = "70000000000000001";
 const OTHER_ACCOUNT: &str = "70000000000000002";
 const CREDENTIAL: &str = "a name for the tests";
+/// When everything happens.
+const NOW: Timestamp = Timestamp(1_700_000_000);
 
 /// Answers each call with what a test decides, and remembers which ones there were.
 #[derive(Default)]
@@ -36,6 +38,8 @@ struct FakeSteam {
     calls: Mutex<Vec<String>>,
     /// The images that were downloaded.
     images: Mutex<Vec<String>>,
+    /// What the account has: the id of each game, its name and its minutes.
+    games: Mutex<Vec<(u32, String, u32)>>,
 }
 
 impl Transport for FakeSteam {
@@ -77,14 +81,7 @@ impl FakeSteam {
             None,
             r#"{"response":{"players":[{}]}}"#,
         );
-        steam.answer(
-            "GetOwnedGames",
-            200,
-            None,
-            r#"{"response":{"game_count":2,"games":[
-                {"appid":1,"name":"Lily Pads","playtime_forever":60},
-                {"appid":2,"name":"Pond Racer","playtime_forever":5}]}}"#,
-        );
+        steam.owns(&[(1, "Lily Pads", 60), (2, "Pond Racer", 5)]);
         steam.answer("GetItems", 200, None, r#"{"response":{"store_items":[]}}"#);
         steam.answer(
             "GetGameAchievements",
@@ -115,6 +112,34 @@ impl FakeSteam {
         };
         let mut answers = self.answers.lock().unwrap();
         answers.insert(call.to_owned(), Ok(response));
+    }
+
+    /// The account has these games from now on, each one with its minutes.
+    fn owns(&self, games: &[(u32, &str, u32)]) {
+        let games = games
+            .iter()
+            .map(|&(id, name, time)| (id, name.to_owned(), time));
+        *self.games.lock().unwrap() = games.collect();
+        self.list();
+    }
+
+    /// Someone plays every game for a minute, so there may be something new in all of them.
+    fn plays(&self) {
+        for (_, _, minutes) in &mut *self.games.lock().unwrap() {
+            *minutes += 1;
+        }
+        self.list();
+    }
+
+    fn list(&self) {
+        let games = self.games.lock().unwrap();
+        let listed = games.iter().map(|(id, name, minutes)| {
+            format!(r#"{{"appid":{id},"name":"{name}","playtime_forever":{minutes}}}"#)
+        });
+        let listed = listed.collect::<Vec<_>>().join(",");
+        let count = games.len();
+        let list = format!(r#"{{"response":{{"game_count":{count},"games":[{listed}]}}}}"#);
+        self.answer("GetOwnedGames", 200, None, &list);
     }
 
     fn fail(&self, call: &str, failure: Failure) {

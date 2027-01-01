@@ -507,7 +507,7 @@ fn a_game_says_how_it_is(cx: &mut TestAppContext) {
     let incomplete = |library: &mut Library| {
         let game = std::slice::from_ref(&bare()).to_vec();
         library.start_sync(Store::Steam, "me", &game).unwrap();
-        library.leave_incomplete(Store::Steam, "10").unwrap();
+        library.leave_incomplete(Store::Steam, "10", NOW).unwrap();
     };
     let old = move |library: &mut Library| {
         save(library, &bare(), &[pending("a")]);
@@ -1389,7 +1389,7 @@ fn what_was_found_waits_until_the_game_has_its_achievements(cx: &mut TestAppCont
             let mut app = App::open(cx, "en", |library| {
                 if is_incomplete {
                     library.start_sync(Store::Steam, "me", &[pond()]).unwrap();
-                    library.leave_incomplete(Store::Steam, "10").unwrap();
+                    library.leave_incomplete(Store::Steam, "10", NOW).unwrap();
                 } else {
                     save(library, &pond(), &[]);
                 }

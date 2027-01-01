@@ -85,7 +85,7 @@ impl Home {
                     has_list = true;
                     send(Event::Listed(Shelf::read(&library)?));
                 }
-                steam.resume_sync(&mut library, now(), &mut |progress| {
+                steam.resume_sync(&mut library, &now, &mut |progress| {
                     send(Event::Progress(progress));
                 })
             };

@@ -9,7 +9,7 @@ use std::{
 use completoad_core::{
     covers::Kind,
     i18n::Texts,
-    library::{Details, Library, ListedGame, Store},
+    library::{Details, Library, ListedGame, Store, Timestamp},
     shelf::Shelf,
 };
 use gpui::{Entity, Render, TestAppContext, VisualTestContext, WindowAppearance, px, size};
@@ -116,7 +116,7 @@ fn shelf_with(folder: &Path, games: usize) -> Shelf {
     library.start_sync(Store::Steam, "1", &listed).unwrap();
     for game in &listed {
         library
-            .leave_incomplete(Store::Steam, &game.store_id)
+            .leave_incomplete(Store::Steam, &game.store_id, Timestamp(0))
             .unwrap();
     }
     Shelf::read(&library).unwrap()
@@ -318,7 +318,9 @@ fn the_one_before_is_seen_until_the_new_one_arrives(cx: &mut TestAppContext) {
         details: Details::default(),
     };
     library.start_sync(Store::Steam, "1", &[game]).unwrap();
-    library.leave_incomplete(Store::Steam, "0").unwrap();
+    library
+        .leave_incomplete(Store::Steam, "0", Timestamp(0))
+        .unwrap();
 
     app.server.breaks(&new.path, None);
     app.server.asked();

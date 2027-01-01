@@ -45,7 +45,9 @@ impl App {
         app
     }
 
+    /// Someone plays, and the sync that looks for what is new finds a problem.
     fn sync_with(&mut self, break_steam: impl Fn(&FakeSteam)) {
+        self.steam.plays();
         break_steam(&self.steam);
         self.click("menu-sync");
         self.steam.calls();
@@ -86,6 +88,23 @@ impl App {
 
 const SECOND: &str = "GetGameAchievements 2";
 
+impl FakeSteam {
+    /// The account has two games more, and each one after the first has a problem. With three in a
+    /// row, it is not about a game.
+    fn breaks_three(&self, break_call: impl Fn(&Self, &str)) {
+        let games = [
+            (1, "Lily Pads"),
+            (2, "Pond Racer"),
+            (3, "Reeds"),
+            (4, "Newt"),
+        ];
+        self.owns(&games.map(|(id, name)| (id, name, 90)));
+        for id in 2..=4 {
+            break_call(self, &format!("GetGameAchievements {id}"));
+        }
+    }
+}
+
 fn situations() -> Vec<Situation> {
     const CONTINUE: [&str; 2] = ["Continuar", "Continue"];
     const RETRY: [&str; 2] = ["Reintentar", "Try again"];
@@ -102,8 +121,12 @@ fn situations() -> Vec<Situation> {
         ],
     };
     const DOWN_HALFWAY: Situation = Situation {
-        happen: |app| app.sync_with(|steam| steam.answer(SECOND, 500, None, "")),
-        title: ONE_LEFT,
+        happen: |app| {
+            app.sync_with(|steam| {
+                steam.breaks_three(|steam, call| steam.answer(call, 500, None, ""));
+            });
+        },
+        title: ["Faltan 3 de 4 juegos", "3 of 4 games to go"],
         detail: [
             "Steam no está respondiendo bien.",
             "Steam is not responding properly.",
@@ -111,8 +134,8 @@ fn situations() -> Vec<Situation> {
         button: CONTINUE,
         goes: Goes::Continue,
         settings: [
-            "Steam no está respondiendo bien. Falta 1 juego; espera unos minutos y continúa.",
-            "Steam is not responding properly. 1 game to go; wait a few minutes and continue.",
+            "Steam no está respondiendo bien. Faltan 3 juegos; espera unos minutos y continúa.",
+            "Steam is not responding properly. 3 games to go; wait a few minutes and continue.",
         ],
     };
     vec![
@@ -160,7 +183,11 @@ fn situations() -> Vec<Situation> {
         },
         DOWN_HALFWAY,
         Situation {
-            happen: |app| app.sync_with(|steam| steam.fail(SECOND, Failure::NoAnswer)),
+            happen: |app| {
+                app.sync_with(|steam| {
+                    steam.breaks_three(|steam, call| steam.fail(call, Failure::NoAnswer));
+                });
+            },
             ..DOWN_HALFWAY
         },
         Situation {
@@ -454,16 +481,10 @@ fn there_is_only_one_notice_and_the_error_goes_first(cx: &mut TestAppContext) {
         ["Search", "Shelf", "Try again", "Hide", "Sync", "Settings"]
     );
 
-    let games = app.steam.answers.lock().unwrap()["GetOwnedGames"].clone();
     app.sync_with(|steam| steam.fail("GetOwnedGames", Failure::Offline));
     app.sees(&["No internet"]);
     app.does_not_see(&[incomplete, left]);
 
-    app.steam
-        .answers
-        .lock()
-        .unwrap()
-        .insert("GetOwnedGames".to_owned(), games);
     app.sync_with(one_incomplete);
     app.sees(&[incomplete]);
 

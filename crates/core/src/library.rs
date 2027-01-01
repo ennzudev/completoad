@@ -1,6 +1,6 @@
 //! The games, achievements and medals saved on this computer.
 
-use std::{error, fmt, path::Path};
+use std::{collections::HashMap, error, fmt, path::Path};
 
 use rusqlite::{
     Connection, OptionalExtension, Params, Row, ToSql, Transaction, TransactionBehavior,
@@ -14,11 +14,15 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0002_steam.sql"),
     include_str!("../migrations/0003_shelf.sql"),
     include_str!("../migrations/0004_detail.sql"),
+    include_str!("../migrations/0005_automatic_sync.sql"),
 ];
 
 /// The `application_id` of a library, which tells it apart from the database of another program.
 /// It is "Toad" in ASCII, and the first migration writes it.
 const APPLICATION_ID: i32 = 0x546F_6164;
+
+/// How many seconds go by between one sync that asks about every game and the next one.
+const BETWEEN_CHECKS: i64 = 24 * 60 * 60;
 
 /// An enum saved as text. Any other text in the file is an error when it is read.
 macro_rules! saved_as_text {
@@ -202,10 +206,66 @@ pub struct SyncState {
     pub account: Option<String>,
     /// How many games the store listed. The ones left and the incomplete ones are among them.
     pub total: u32,
-    /// How many games the sync has left.
+    /// How many games the sync has not asked about yet.
     pub left: u32,
-    /// How many games stayed as they were because their achievements arrived incomplete.
+    /// How many games stayed as they were because their achievements did not arrive complete. If the
+    /// sync is going to ask about one again, it is also among the ones left.
     pub incomplete: u32,
+    /// How many of the incomplete ones the person does not want to hear about again.
+    pub hidden: u32,
+    /// Whether the sync asks about every game and has not ended.
+    pub checking: bool,
+    /// When the last sync ended. `None` if nobody knows.
+    pub synced_at: Option<Timestamp>,
+    /// When the last sync that asked about every game ended. `None` if nobody knows.
+    pub checked_at: Option<Timestamp>,
+}
+
+impl SyncState {
+    /// Whether [`Library::start_update`] asks about every game: either the last time was a day ago,
+    /// or the sync that did it has not ended.
+    pub fn next_is_a_check(&self, now: Timestamp) -> bool {
+        self.checking || self.is_time_to_check(now)
+    }
+
+    fn is_time_to_check(&self, now: Timestamp) -> bool {
+        // A date in the future says nothing: the clock was wrong then.
+        self.checked_at
+            .is_none_or(|at| !(0..BETWEEN_CHECKS).contains(&now.0.saturating_sub(at.0)))
+    }
+}
+
+/// Which games a new sync asks about.
+enum About {
+    EveryGame,
+    /// The ones that may have something new.
+    WhatChanged {
+        now: Timestamp,
+    },
+}
+
+/// When a sync asks about a game.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Turn {
+    First = 1,
+    /// It failed once, and this is its last chance.
+    Last,
+    /// It was already incomplete, so the sync can end without it.
+    Again,
+}
+
+impl ToSql for Turn {
+    fn to_sql(&self, target: Assign) -> rusqlite::Result<()> {
+        (*self as u8).to_sql(target)
+    }
+}
+
+/// How the sync before left a game that it did not finish with.
+struct Left {
+    playtime_minutes: Option<u32>,
+    incomplete: bool,
+    failures: u32,
+    hidden: bool,
 }
 
 #[derive(Debug)]
@@ -306,34 +366,98 @@ impl Library {
         Ok(())
     }
 
-    /// Starts a sync with every game that the store lists, and forgets what the one before had left.
+    /// Starts a sync that asks about every game that the store lists.
     ///
-    /// The games that are not in the list are marked as out of the library.
+    /// The games that are not in the list are marked as out of the library. The ones that were
+    /// incomplete stay that way until they arrive.
     pub fn start_sync(
         &mut self,
         store: Store,
         account: &str,
         listed: &[ListedGame],
     ) -> Result<(), Error> {
+        self.start(store, account, listed, About::EveryGame)
+    }
+
+    /// Starts a sync that only asks about the games that may have something new: the ones that
+    /// changed, the ones that the sync before had left and the incomplete ones. The rest is the same
+    /// as in [`Library::start_sync`].
+    ///
+    /// Once a day it asks about every game. If the sync that does it has not ended, this one
+    /// continues it: starting it again each time could mean that it never ends.
+    pub fn start_update(
+        &mut self,
+        store: Store,
+        account: &str,
+        listed: &[ListedGame],
+        now: Timestamp,
+    ) -> Result<(), Error> {
+        self.start(store, account, listed, About::WhatChanged { now })
+    }
+
+    fn start(
+        &mut self,
+        store: Store,
+        account: &str,
+        listed: &[ListedGame],
+        about: About,
+    ) -> Result<(), Error> {
         if listed.is_empty() {
             return Err(Error::NoGames);
         }
         let transaction = self.connection.transaction()?;
-        if self::account(&transaction, store)?.is_some_and(|saved| saved != account) {
+        let state = sync_state(&transaction, store)?;
+        if state.account.as_ref().is_some_and(|saved| saved != account) {
             return Err(Error::OtherAccount);
         }
+        let every_game = match about {
+            About::EveryGame => true,
+            About::WhatChanged { now } => !state.checking && state.is_time_to_check(now),
+        };
+
+        let left = left_by_the_sync_before(&transaction, store)?;
+        let known = known_hours(&transaction, store)?;
+        let is_new = |hours: Option<u32>, known: Option<u32>| hours.is_some() && hours != known;
+        let mut queue: Vec<_> = listed
+            .iter()
+            .filter_map(|game| {
+                let hours = game.playtime_minutes;
+                let left = left.get(&game.store_id);
+                // The hours are saved with the achievements, so they say whether those are missing.
+                let changed = known
+                    .get(&game.store_id)
+                    .is_none_or(|known| is_new(hours, *known));
+                // If it failed and nothing happened since then, it can fail again. In the first
+                // place it could stop every sync before the others arrive.
+                let failures = left
+                    .filter(|left| !is_new(hours, left.playtime_minutes))
+                    .map_or(0, |left| left.failures);
+                let (turn, place) = match left {
+                    _ if changed && failures == 0 => (Turn::First, 0),
+                    Some(left) if left.incomplete => (Turn::Again, u8::from(!changed)),
+                    Some(_) if failures > 0 => (Turn::Last, 0),
+                    Some(_) => (Turn::First, 1),
+                    None if every_game => (Turn::First, 1),
+                    None => return None,
+                };
+                Some((turn, place, failures, left, game))
+            })
+            .collect();
+        queue.sort_by_key(|(turn, place, ..)| (*turn, *place));
+
         transaction.execute("DELETE FROM sync_queue WHERE store = ?1", [store])?;
-        for game in listed {
+        for (turn, _, failures, left, game) in queue {
             let details = &game.details;
             transaction.execute(
                 // The name is shown while the game arrives, so it is never empty here.
                 "INSERT INTO sync_queue (store, store_id, name, cover, playtime_minutes, program,
-                     large_cover, developers, released_at, positive_reviews, reviews)
+                     large_cover, developers, released_at, positive_reviews, reviews,
+                     turn, failures, incomplete, hidden)
                  VALUES (?1, ?2, coalesce(
                      nullif(?3, ''),
                      (SELECT name FROM games WHERE store = ?1 AND store_id = ?2),
                      ?2
-                 ), ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                 ), ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
                 (
                     store,
                     &game.store_id,
@@ -346,57 +470,71 @@ impl Library {
                     details.released_at.map(|at| at.0),
                     details.reviews.map(|reviews| reviews.positive),
                     details.reviews.map(|reviews| reviews.count),
+                    turn,
+                    failures,
+                    left.is_some_and(|left| left.incomplete),
+                    left.is_some_and(|left| left.hidden),
+                ),
+            )?;
+        }
+
+        transaction.execute("UPDATE games SET in_library = 0 WHERE store = ?1", [store])?;
+        for game in listed {
+            let details = &game.details;
+            transaction.execute(
+                // What its page says does not wait for its achievements. Its hours do, because they
+                // are how the next sync knows that the achievements did not arrive.
+                "UPDATE games SET in_library = 1,
+                     cover = coalesce(?3, cover),
+                     large_cover = coalesce(?4, large_cover),
+                     developers = coalesce(?5, developers),
+                     released_at = coalesce(?6, released_at),
+                     positive_reviews = coalesce(?7, positive_reviews),
+                     reviews = coalesce(?8, reviews)
+                 WHERE store = ?1 AND store_id = ?2",
+                (
+                    store,
+                    &game.store_id,
+                    &game.cover,
+                    &details.large_cover,
+                    &details.developers,
+                    details.released_at.map(|at| at.0),
+                    details.reviews.map(|reviews| reviews.positive),
+                    details.reviews.map(|reviews| reviews.count),
                 ),
             )?;
         }
         transaction.execute(
-            "INSERT INTO accounts (store, store_id, listed)
-             SELECT ?1, ?2, count(*) FROM sync_queue WHERE store = ?1
-             ON CONFLICT (store) DO UPDATE SET listed = excluded.listed",
-            (store, account),
+            "INSERT INTO accounts (store, store_id, listed, checking) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (store) DO UPDATE SET
+                 listed = excluded.listed,
+                 checking = max(checking, excluded.checking)",
+            (store, account, listed.len() as i64, every_game),
         )?;
-        transaction.execute(
-            "UPDATE games SET in_library = EXISTS (
-                 SELECT 1 FROM sync_queue
-                 WHERE sync_queue.store = games.store AND sync_queue.store_id = games.store_id
-             )
-             WHERE store = ?1",
-            [store],
-        )?;
-        // What their pages say does not wait for their achievements.
-        transaction.execute(
-            "UPDATE games SET
-                 cover = coalesce(listed.cover, games.cover),
-                 large_cover = coalesce(listed.large_cover, games.large_cover),
-                 developers = coalesce(listed.developers, games.developers),
-                 released_at = coalesce(listed.released_at, games.released_at),
-                 positive_reviews = coalesce(listed.positive_reviews, games.positive_reviews),
-                 reviews = coalesce(listed.reviews, games.reviews)
-             FROM sync_queue AS listed
-             WHERE games.store = ?1
-                 AND listed.store = games.store AND listed.store_id = games.store_id",
-            [store],
-        )?;
+        if let About::WhatChanged { now } = about {
+            // Maybe nothing changed.
+            end_if_nothing_is_left(&transaction, store, now)?;
+        }
         transaction.commit()?;
         Ok(())
     }
 
-    /// The next game of the sync, or `None` if it has none left. The incomplete ones wait for the
-    /// next sync.
+    /// The next game of the sync, or `None` if it has none left. One that failed waits until the
+    /// others have been asked about, and an incomplete one waits for the next sync.
     pub fn next_to_sync(&self, store: Store) -> Result<Option<ListedGame>, Error> {
         Ok(self
             .connection
             .query_one(
                 "SELECT * FROM sync_queue
-                 WHERE store = ?1 AND NOT incomplete ORDER BY id LIMIT 1",
+                 WHERE store = ?1 AND turn IS NOT NULL ORDER BY turn, failures, id LIMIT 1",
                 [store],
                 listed_game,
             )
             .optional()?)
     }
 
-    /// The games that stayed as they were because their achievements arrived incomplete. One that
-    /// is new is only here.
+    /// The games that stayed as they were because their achievements did not arrive complete. One
+    /// that is new is only here.
     pub fn incomplete_games(&self) -> Result<Vec<(Store, ListedGame)>, Error> {
         let mut statement = self
             .connection
@@ -405,7 +543,7 @@ impl Library {
         Ok(games.collect::<Result<_, _>>()?)
     }
 
-    /// A game that the sync has not finished with, and whether its achievements arrived incomplete.
+    /// A game that the sync has not finished with, and whether it is incomplete.
     pub fn game_in_sync(
         &self,
         store: Store,
@@ -425,6 +563,8 @@ impl Library {
     ///
     /// `all` must be the complete list, as in [`Library::save_achievements`]. A program without
     /// achievements does not enter the library, but it is not taken out if it was already there.
+    ///
+    /// If none is left, the sync ends at `now`.
     pub fn finish_game(
         &mut self,
         store: Store,
@@ -457,41 +597,108 @@ impl Library {
                 ),
             )?;
             save_achievements(&transaction, id, all, now)?;
+            transaction.execute(
+                "DELETE FROM left_out WHERE store = ?1 AND store_id = ?2",
+                (store, &game.store_id),
+            )?;
+        } else {
+            transaction.execute(
+                "INSERT INTO left_out (store, store_id, playtime_minutes) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (store, store_id) DO UPDATE SET
+                     playtime_minutes = coalesce(excluded.playtime_minutes, playtime_minutes)",
+                (store, &game.store_id, game.playtime_minutes),
+            )?;
         }
         transaction.execute(
             "DELETE FROM sync_queue WHERE store = ?1 AND store_id = ?2",
             (store, &game.store_id),
         )?;
+        end_if_nothing_is_left(&transaction, store, now)?;
         transaction.commit()?;
         Ok(())
     }
 
-    /// Leaves a game of the sync as it was, until the next sync.
-    pub fn leave_incomplete(&mut self, store: Store, store_id: &str) -> Result<(), Error> {
-        self.connection.execute(
-            "UPDATE sync_queue SET incomplete = 1 WHERE store = ?1 AND store_id = ?2",
+    /// Leaves a game of the sync as it was, until the next sync. If none is left, the sync ends at
+    /// `now`.
+    pub fn leave_incomplete(
+        &mut self,
+        store: Store,
+        store_id: &str,
+        now: Timestamp,
+    ) -> Result<(), Error> {
+        let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "UPDATE sync_queue SET incomplete = 1, turn = NULL, failures = 0
+             WHERE store = ?1 AND store_id = ?2",
             (store, store_id),
+        )?;
+        end_if_nothing_is_left(&transaction, store, now)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// The store failed when it was asked about a game. The first time, the game waits until the
+    /// sync has asked about the others. The second time it stays incomplete, as in
+    /// [`Library::leave_incomplete`]. Returns whether it did.
+    pub fn leave_failed(
+        &mut self,
+        store: Store,
+        store_id: &str,
+        now: Timestamp,
+    ) -> Result<bool, Error> {
+        let transaction = self.connection.transaction()?;
+        let is_incomplete = transaction.query_one(
+            "UPDATE sync_queue SET
+                 failures = failures + 1,
+                 incomplete = max(incomplete, turn <> ?3),
+                 turn = iif(turn = ?3, ?4, NULL)
+             WHERE store = ?1 AND store_id = ?2
+             RETURNING turn IS NULL",
+            (store, store_id, Turn::First, Turn::Last),
+            |row| row.get(0),
+        )?;
+        end_if_nothing_is_left(&transaction, store, now)?;
+        transaction.commit()?;
+        Ok(is_incomplete)
+    }
+
+    /// Ends the sync at `now` if the only games that are left were already incomplete before it, and
+    /// leaves them that way. Returns whether it did.
+    pub fn end_without_the_incomplete(
+        &mut self,
+        store: Store,
+        now: Timestamp,
+    ) -> Result<bool, Error> {
+        let transaction = self.connection.transaction()?;
+        let has_others: bool = transaction.query_one(
+            "SELECT EXISTS (SELECT 1 FROM sync_queue WHERE store = ?1 AND turn <> ?2)",
+            (store, Turn::Again),
+            |row| row.get(0),
+        )?;
+        if has_others {
+            return Ok(false);
+        }
+        transaction.execute(
+            "UPDATE sync_queue SET turn = NULL WHERE store = ?1",
+            [store],
+        )?;
+        end_if_nothing_is_left(&transaction, store, now)?;
+        transaction.commit()?;
+        Ok(true)
+    }
+
+    /// The person does not want to hear again that these games are incomplete. One that arrives and
+    /// is incomplete later counts as a new one.
+    pub fn hide_incomplete(&mut self, store: Store) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE sync_queue SET hidden = 1 WHERE store = ?1 AND incomplete",
+            [store],
         )?;
         Ok(())
     }
 
     pub fn sync_state(&self, store: Store) -> Result<SyncState, Error> {
-        Ok(self.connection.query_one(
-            "SELECT (SELECT store_id FROM accounts WHERE store = ?1) AS account,
-                 coalesce((SELECT listed FROM accounts WHERE store = ?1), 0) AS total,
-                 count(*) FILTER (WHERE NOT incomplete) AS left_to_sync,
-                 count(*) FILTER (WHERE incomplete) AS incomplete
-             FROM sync_queue WHERE store = ?1",
-            [store],
-            |row| {
-                Ok(SyncState {
-                    account: row.get("account")?,
-                    total: row.get("total")?,
-                    left: row.get("left_to_sync")?,
-                    incomplete: row.get("incomplete")?,
-                })
-            },
-        )?)
+        Ok(sync_state(&self.connection, store)?)
     }
 
     /// Gives a medal to a game without achievements, on the date the person says.
@@ -548,10 +755,45 @@ impl Library {
     }
 
     pub fn save_theme(&mut self, theme: Theme) -> Result<(), Error> {
+        self.save_setting("theme", theme)
+    }
+
+    /// Whether the app syncs on its own. It does until the person says otherwise.
+    pub fn syncs_on_its_own(&self) -> Result<bool, Error> {
+        self.is_on("automatic sync")
+    }
+
+    pub fn save_syncs_on_its_own(&mut self, is_on: bool) -> Result<(), Error> {
+        self.save_on("automatic sync", is_on)
+    }
+
+    /// Whether the app asks a store for anything. It does until the person says otherwise.
+    pub fn uses(&self, store: Store) -> Result<bool, Error> {
+        self.is_on(use_of(store))
+    }
+
+    pub fn save_uses(&mut self, store: Store, is_on: bool) -> Result<(), Error> {
+        self.save_on(use_of(store), is_on)
+    }
+
+    /// If this version does not know what is saved, it is on, as when nothing is.
+    fn is_on(&self, name: &str) -> Result<bool, Error> {
+        Ok(self.connection.query_one(
+            "SELECT NOT EXISTS (SELECT 1 FROM settings WHERE name = ?1 AND value = 'off')",
+            [name],
+            |row| row.get(0),
+        )?)
+    }
+
+    fn save_on(&mut self, name: &str, is_on: bool) -> Result<(), Error> {
+        self.save_setting(name, if is_on { "on" } else { "off" })
+    }
+
+    fn save_setting(&mut self, name: &str, value: impl ToSql) -> Result<(), Error> {
         self.connection.execute(
-            "INSERT INTO settings (name, value) VALUES ('theme', ?1)
+            "INSERT INTO settings (name, value) VALUES (?1, ?2)
              ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-            [theme],
+            (name, value),
         )?;
         Ok(())
     }
@@ -665,14 +907,98 @@ fn earned_medal(
     }
 }
 
-fn account(connection: &Connection, store: Store) -> rusqlite::Result<Option<String>> {
+fn use_of(store: Store) -> &'static str {
+    match store {
+        Store::Steam => "use steam",
+        Store::Xbox => "use xbox",
+    }
+}
+
+fn sync_state(connection: &Connection, store: Store) -> rusqlite::Result<SyncState> {
+    let account = connection
+        .query_one("SELECT * FROM accounts WHERE store = ?1", [store], |row| {
+            let time =
+                |name| Ok::<_, rusqlite::Error>(row.get::<_, Option<_>>(name)?.map(Timestamp));
+            Ok(SyncState {
+                account: row.get("store_id")?,
+                total: row.get("listed")?,
+                checking: row.get("checking")?,
+                synced_at: time("synced_at")?,
+                checked_at: time("checked_at")?,
+                ..SyncState::default()
+            })
+        })
+        .optional()?;
+    connection.query_one(
+        "SELECT count(turn) AS left_to_sync,
+             count(*) FILTER (WHERE incomplete) AS incomplete,
+             count(*) FILTER (WHERE incomplete AND hidden) AS hidden
+         FROM sync_queue WHERE store = ?1",
+        [store],
+        |row| {
+            Ok(SyncState {
+                left: row.get("left_to_sync")?,
+                incomplete: row.get("incomplete")?,
+                hidden: row.get("hidden")?,
+                ..account.unwrap_or_default()
+            })
+        },
+    )
+}
+
+/// The games of the sync before, by the id of each one.
+fn left_by_the_sync_before(
+    connection: &Connection,
+    store: Store,
+) -> rusqlite::Result<HashMap<String, Left>> {
     connection
-        .query_one(
-            "SELECT store_id FROM accounts WHERE store = ?1",
-            [store],
-            |row| row.get(0),
-        )
-        .optional()
+        .prepare(
+            "SELECT store_id, playtime_minutes, incomplete, failures, hidden
+             FROM sync_queue WHERE store = ?1",
+        )?
+        .query_map([store], |row| {
+            let left = Left {
+                playtime_minutes: row.get("playtime_minutes")?,
+                incomplete: row.get("incomplete")?,
+                failures: row.get("failures")?,
+                hidden: row.get("hidden")?,
+            };
+            Ok((row.get("store_id")?, left))
+        })?
+        .collect()
+}
+
+/// The hours that each game had the last time that its achievements arrived. One that left the store
+/// is not here, so it counts as new if it comes back.
+fn known_hours(
+    connection: &Connection,
+    store: Store,
+) -> rusqlite::Result<HashMap<String, Option<u32>>> {
+    connection
+        .prepare(
+            "SELECT store_id, playtime_minutes FROM games WHERE store = ?1 AND in_library
+             UNION ALL
+             SELECT store_id, playtime_minutes FROM left_out WHERE store = ?1",
+        )?
+        .query_map([store], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect()
+}
+
+/// Remembers when a sync ends. It goes with what takes the last game off the ones left, so nobody
+/// finds a sync that has nothing left and did not end.
+fn end_if_nothing_is_left(
+    transaction: &Transaction<'_>,
+    store: Store,
+    now: Timestamp,
+) -> rusqlite::Result<()> {
+    transaction.execute(
+        "UPDATE accounts SET
+             synced_at = ?2, checked_at = iif(checking, ?2, checked_at), checking = 0
+         WHERE store = ?1
+             AND NOT EXISTS (SELECT 1 FROM sync_queue WHERE store = ?1 AND turn IS NOT NULL)",
+        (store, now.0),
+    )?;
+    Ok(())
 }
 
 /// The games that meet a condition, in the order they were added.

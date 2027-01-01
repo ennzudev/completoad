@@ -857,6 +857,149 @@ fn a_library_of_the_third_version_keeps_everything() {
     assert_eq!(library.theme().unwrap(), Theme::Dark);
 }
 
+/// Opens a library of the fourth version, with what some SQL leaves in the sync.
+fn from_the_fourth_version(folder: &Folder, sync: &str) -> Library {
+    let fourth = folder.sql();
+    for migration in [
+        include_str!("../migrations/0001_library.sql"),
+        include_str!("../migrations/0002_steam.sql"),
+        include_str!("../migrations/0003_shelf.sql"),
+        include_str!("../migrations/0004_detail.sql"),
+    ] {
+        fourth.execute_batch(migration).unwrap();
+    }
+    fourth
+        .execute_batch(
+            "INSERT INTO games
+                 (id, store, store_id, name, playtime_minutes, in_library, cover, developers)
+             VALUES
+                 (1, 'steam', '10', 'Pond', 90, 1, 'pond.jpg', 'Two Frogs'),
+                 (2, 'steam', '20', 'Swamp', 15, 0, NULL, NULL);
+             INSERT INTO achievements
+                 (id, game_id, store_id, name, unlocked, unlocked_at, description, secret, rarity)
+             VALUES
+                 (1, 1, 'a', 'Name of a', 1, 1700000000, 'How to get a', 1, 604),
+                 (2, 2, 'a', 'Name of a', 0, NULL, 'How to get a', NULL, NULL);
+             INSERT INTO medals VALUES (1, 1700000000, 'store');
+             INSERT INTO accounts VALUES ('steam', 'me', 4);
+             INSERT INTO settings VALUES ('theme', 'light');",
+        )
+        .unwrap();
+    fourth.execute_batch(sync).unwrap();
+    fourth.execute_batch("PRAGMA user_version = 4;").unwrap();
+    drop(fourth);
+    folder.open()
+}
+
+#[test]
+fn a_library_of_the_fourth_version_keeps_everything() {
+    let folder = Folder::new();
+    let library = from_the_fourth_version(
+        &folder,
+        "INSERT INTO sync_queue
+             (id, store, store_id, name, playtime_minutes, program, incomplete, developers)
+         VALUES
+             (3, 'steam', '30', 'River', 5, 0, 0, 'One Newt'),
+             (4, 'steam', '10', 'Pond', 95, 0, 1, NULL),
+             (7, 'steam', '40', 'Marsh', NULL, 1, 0, NULL);",
+    );
+    let games = library.games().unwrap();
+    let by = |developers: &str| Details {
+        developers: Some(developers.to_owned()),
+        ..Details::default()
+    };
+    assert_eq!(
+        games,
+        [
+            Game {
+                id: games[0].id,
+                store: Store::Steam,
+                store_id: "10".to_owned(),
+                name: "Pond".to_owned(),
+                cover: Some("pond.jpg".to_owned()),
+                playtime_minutes: Some(90),
+                in_library: true,
+                medal: medal_from(DateSource::Store, LAST),
+                achievements: 1,
+                unlocked: 1,
+                details: by("Two Frogs"),
+            },
+            Game {
+                id: games[1].id,
+                store: Store::Steam,
+                store_id: "20".to_owned(),
+                name: "Swamp".to_owned(),
+                cover: None,
+                playtime_minutes: Some(15),
+                in_library: false,
+                medal: None,
+                achievements: 1,
+                unlocked: 0,
+                details: Details::default(),
+            },
+        ]
+    );
+    let known = Achievement {
+        secret: Some(true),
+        rarity: Some(604),
+        ..unlocked("a", LAST)
+    };
+    assert_eq!(library.achievements(games[0].id).unwrap(), [known]);
+    assert_eq!(library.achievements(games[1].id).unwrap(), [pending("a")]);
+    assert_eq!(library.theme().unwrap(), Theme::Light);
+
+    // What was left is of a sync of every game, and nobody knows when the last one ended.
+    assert_eq!(
+        library.sync_state(Store::Steam).unwrap(),
+        SyncState {
+            account: Some("me".to_owned()),
+            total: 4,
+            left: 2,
+            incomplete: 1,
+            hidden: 0,
+            checking: true,
+            synced_at: None,
+            checked_at: None,
+        }
+    );
+    let river = ListedGame {
+        name: "River".to_owned(),
+        playtime_minutes: Some(5),
+        details: by("One Newt"),
+        ..listed("30")
+    };
+    assert_eq!(library.next_to_sync(Store::Steam).unwrap(), Some(river));
+    let pond = ListedGame {
+        name: "Pond".to_owned(),
+        playtime_minutes: Some(95),
+        ..listed("10")
+    };
+    assert_eq!(
+        library.incomplete_games().unwrap(),
+        [(Store::Steam, pond)],
+        "it has already been asked about"
+    );
+    assert!(library.syncs_on_its_own().unwrap());
+    assert!(library.uses(Store::Steam).unwrap());
+}
+
+#[test]
+fn a_library_of_the_fourth_version_without_games_left_is_not_halfway() {
+    let folder = Folder::new();
+    let library = from_the_fourth_version(
+        &folder,
+        "INSERT INTO sync_queue (id, store, store_id, name, playtime_minutes, program, incomplete)
+         VALUES (1, 'steam', '10', 'Pond', 95, 0, 1);",
+    );
+    let state = library.sync_state(Store::Steam).unwrap();
+    assert_eq!(
+        (state.left, state.incomplete, state.checking),
+        (0, 1, false)
+    );
+    assert_eq!((state.synced_at, state.checked_at), (None, None));
+    assert!(state.next_is_a_check(NOW), "the first one goes through all");
+}
+
 fn listed(store_id: &str) -> ListedGame {
     ListedGame {
         store_id: store_id.to_owned(),
@@ -882,12 +1025,25 @@ fn program(store_id: &str) -> ListedGame {
     }
 }
 
+/// How the sync of every game is before the first one ends.
 fn state(account: Option<&str>, total: u32, left: u32, incomplete: u32) -> SyncState {
     SyncState {
         account: account.map(str::to_owned),
         total,
         left,
         incomplete,
+        checking: account.is_some(),
+        ..SyncState::default()
+    }
+}
+
+/// How it is after all of them are asked about.
+fn ended(total: u32, incomplete: u32, at: Timestamp) -> SyncState {
+    SyncState {
+        checking: false,
+        synced_at: Some(at),
+        checked_at: Some(at),
+        ..state(Some("me"), total, 0, incomplete)
     }
 }
 
@@ -925,7 +1081,7 @@ fn a_sync_remembers_the_games_it_has_left() {
     );
 
     finish(&mut library, &listed("10"), &[unlocked("a", LAST)]);
-    library.leave_incomplete(Store::Steam, "20").unwrap();
+    library.leave_incomplete(Store::Steam, "20", NOW).unwrap();
     drop(library);
 
     let library = folder.open();
@@ -968,7 +1124,7 @@ fn what_the_store_does_not_say_is_not_lost() {
     let games = library.games().unwrap();
 
     // It does not matter whether the game comes from the sync or not.
-    start(&mut library, &[silent("10"), silent("20")]);
+    start(&mut library, &[silent("10")]);
     let next = library.next_to_sync(Store::Steam).unwrap().unwrap();
     assert_eq!(next.name, "Game 10", "the sync can say which one it is");
     for game in [silent("10"), next] {
@@ -981,6 +1137,7 @@ fn what_the_store_does_not_say_is_not_lost() {
     }
 
     // Without another name, it is the id.
+    start(&mut library, &[silent("10"), silent("20")]);
     let next = library.next_to_sync(Store::Steam).unwrap().unwrap();
     assert_eq!((&*next.name, next.playtime_minutes), ("20", None));
     finish(&mut library, &silent("20"), &[silent_achievement()]);
@@ -1004,14 +1161,18 @@ fn a_new_sync_replaces_the_one_before() {
     let folder = Folder::new();
     let mut library = folder.open();
     start(&mut library, &[listed("10"), listed("20")]);
-    library.leave_incomplete(Store::Steam, "10").unwrap();
+    library.leave_incomplete(Store::Steam, "10", NOW).unwrap();
 
     start(&mut library, &[listed("20"), listed("10"), listed("30")]);
     assert_eq!(
         library.sync_state(Store::Steam).unwrap(),
-        state(Some("me"), 3, 3, 0)
+        state(Some("me"), 3, 3, 1)
     );
-    assert_eq!(library.incomplete_games().unwrap(), []);
+    assert_eq!(
+        library.incomplete_games().unwrap(),
+        [(Store::Steam, listed("10"))],
+        "it is still incomplete until it arrives"
+    );
     assert_eq!(
         library.next_to_sync(Store::Steam).unwrap(),
         Some(listed("20"))
@@ -1079,10 +1240,7 @@ fn a_program_only_enters_the_library_with_achievements() {
     finish(&mut library, &program("10"), &[pending("a")]);
     finish(&mut library, &program("20"), &[]);
     assert_eq!(in_library(&library), [("10".to_owned(), true)]);
-    assert_eq!(
-        library.sync_state(Store::Steam).unwrap(),
-        state(Some("me"), 2, 0, 0)
-    );
+    assert_eq!(library.sync_state(Store::Steam).unwrap(), ended(2, 0, NOW));
 
     // The store used to say that this one was a game.
     start(&mut library, &[listed("20")]);
@@ -1117,7 +1275,11 @@ fn a_game_that_cannot_be_saved_stays_in_the_sync() {
     assert_eq!(library.games().unwrap(), games);
     assert_eq!(
         library.sync_state(Store::Steam).unwrap(),
-        state(Some("me"), 1, 1, 0)
+        SyncState {
+            synced_at: Some(NOW),
+            checked_at: Some(NOW),
+            ..state(Some("me"), 1, 1, 0)
+        }
     );
 }
 
@@ -1326,4 +1488,328 @@ fn the_theme_is_saved_while_another_window_syncs() {
     finish(&mut syncing, &listed("20"), &[]);
     assert_eq!(syncing.theme().unwrap(), Theme::Dark);
     assert_eq!(syncing.games().unwrap().len(), 2);
+}
+
+/// Some seconds after a moment.
+fn after(at: Timestamp, seconds: i64) -> Timestamp {
+    Timestamp(at.0 + seconds)
+}
+
+fn played(store_id: &str, minutes: u32) -> ListedGame {
+    ListedGame {
+        playtime_minutes: Some(minutes),
+        ..listed(store_id)
+    }
+}
+
+/// Starts the sync of what changed.
+fn update(library: &mut Library, all: &[ListedGame], now: Timestamp) {
+    library
+        .start_update(Store::Steam, "me", all, now)
+        .expect("the sync starts");
+}
+
+/// The games that the sync asks about, in order. Each one arrives as soon as it does.
+fn bring_all(library: &mut Library, now: Timestamp) -> Vec<String> {
+    let mut asked = Vec::new();
+    while let Some(game) = library.next_to_sync(Store::Steam).unwrap() {
+        library
+            .finish_game(Store::Steam, &game, &[], now)
+            .expect("the game is saved");
+        asked.push(game.store_id);
+    }
+    asked
+}
+
+#[test]
+fn every_game_is_asked_about_once_a_day() {
+    const DAY: i64 = 24 * 60 * 60;
+    let all = [listed("10"), listed("20")];
+    let cases = [
+        (Some(DAY - 60), false),
+        (Some(DAY), true),
+        (None, true),
+        (Some(-1), true),
+        (Some(0), false),
+    ];
+    for (ago, expected) in cases {
+        let folder = Folder::new();
+        let mut library = folder.open();
+        if let Some(ago) = ago {
+            start(&mut library, &all);
+            bring_all(&mut library, after(NOW, -ago));
+        }
+        let state = library.sync_state(Store::Steam).unwrap();
+        assert_eq!(state.next_is_a_check(NOW), expected, "{ago:?}");
+
+        update(&mut library, &all, NOW);
+        let state = library.sync_state(Store::Steam).unwrap();
+        assert_eq!(state.checking, expected, "{ago:?}");
+        let asked = bring_all(&mut library, NOW);
+        assert_eq!(asked.len(), if expected { 2 } else { 0 }, "{ago:?}");
+    }
+}
+
+#[test]
+fn each_kind_of_sync_remembers_when_it_ended() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    let all = [listed("10"), listed("20")];
+    start(&mut library, &all);
+    finish(&mut library, &all[0], &[]);
+    let halfway = library.sync_state(Store::Steam).unwrap();
+    assert_eq!(halfway, state(Some("me"), 2, 1, 0), "it has not ended");
+
+    // The incomplete ones do not stop it from ending.
+    library
+        .leave_incomplete(Store::Steam, "20", after(NOW, 60))
+        .unwrap();
+    let whole = ended(2, 1, after(NOW, 60));
+    assert_eq!(library.sync_state(Store::Steam).unwrap(), whole);
+
+    update(
+        &mut library,
+        &[played("10", 95), listed("20")],
+        after(NOW, 90),
+    );
+    assert_eq!(
+        library.sync_state(Store::Steam).unwrap(),
+        SyncState {
+            left: 2,
+            ..whole.clone()
+        },
+        "a sync that is halfway changes nothing"
+    );
+    bring_all(&mut library, after(NOW, 120));
+    drop(library);
+    assert_eq!(
+        folder.open().sync_state(Store::Steam).unwrap(),
+        SyncState {
+            incomplete: 0,
+            synced_at: Some(after(NOW, 120)),
+            ..whole
+        }
+    );
+}
+
+#[test]
+fn a_sync_without_anything_new_ends_at_once() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    let all = [listed("10"), listed("20")];
+    start(&mut library, &all);
+    bring_all(&mut library, NOW);
+    update(&mut library, &all, after(NOW, 1_800));
+    let state = library.sync_state(Store::Steam).unwrap();
+    assert_eq!((state.left, state.checking), (0, false));
+    assert_eq!(state.synced_at, Some(after(NOW, 1_800)));
+    assert_eq!(state.checked_at, Some(NOW));
+
+    // The only one that was left is no longer on the store.
+    start(&mut library, &all);
+    finish(&mut library, &all[0], &[]);
+    update(&mut library, &all[..1], after(NOW, 3_600));
+    assert_eq!(
+        library.sync_state(Store::Steam).unwrap(),
+        ended(1, 0, after(NOW, 3_600))
+    );
+}
+
+#[test]
+fn an_update_keeps_what_was_left_and_asks_about_it_in_order() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    let all = ["10", "20", "30", "40", "50", "60"].map(listed);
+    start(&mut library, &all);
+    bring_all(&mut library, NOW);
+
+    // A sync that stops with one incomplete, one that failed and two that are left.
+    start(&mut library, &all);
+    finish(&mut library, &all[0], &[]);
+    library.leave_incomplete(Store::Steam, "20", NOW).unwrap();
+    assert!(!library.leave_failed(Store::Steam, "30", NOW).unwrap());
+    finish(&mut library, &all[3], &[]);
+
+    let mut listed = all.clone();
+    listed[0].playtime_minutes = Some(95);
+    update(&mut library, &listed, NOW);
+    let state = library.sync_state(Store::Steam).unwrap();
+    assert!(state.checking, "it is still the same one");
+    assert_eq!((state.total, state.left, state.incomplete), (6, 5, 1));
+    assert_eq!(
+        bring_all(&mut library, NOW),
+        ["10", "50", "60", "30", "20"],
+        "what changed, what was left, what failed and what was incomplete"
+    );
+
+    // Without anything left, only the one that the store does not list goes.
+    start(&mut library, &all);
+    update(&mut library, &all[1..], NOW);
+    assert_eq!(bring_all(&mut library, NOW), ["20", "30", "40", "50", "60"]);
+}
+
+#[test]
+fn an_incomplete_game_is_still_incomplete_while_it_is_asked_about_again() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    let all = [listed("10"), listed("20")];
+    start(&mut library, &all);
+    finish(&mut library, &all[0], &[pending("a")]);
+    library.leave_incomplete(Store::Steam, "20", NOW).unwrap();
+    let incomplete = |library: &Library| {
+        let games = library.incomplete_games().unwrap();
+        games
+            .into_iter()
+            .map(|(_, game)| game.store_id)
+            .collect::<Vec<_>>()
+    };
+
+    for _ in 0..2 {
+        update(&mut library, &all, NOW);
+        assert_eq!(incomplete(&library), ["20"]);
+        assert_eq!(library.sync_state(Store::Steam).unwrap().left, 1);
+        library.leave_incomplete(Store::Steam, "20", NOW).unwrap();
+        assert_eq!(incomplete(&library), ["20"]);
+        assert_eq!(library.sync_state(Store::Steam).unwrap().left, 0);
+    }
+    update(&mut library, &all, NOW);
+    finish(&mut library, &all[1], &[pending("a")]);
+    assert_eq!(incomplete(&library), [""; 0]);
+}
+
+#[test]
+fn a_hidden_incomplete_game_stays_hidden_until_it_arrives() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    let all = ["10", "20", "30"].map(listed);
+    let counts = |library: &Library| {
+        let state = library.sync_state(Store::Steam).unwrap();
+        (state.incomplete, state.hidden)
+    };
+    start(&mut library, &all);
+    finish(&mut library, &all[2], &[]);
+    for id in ["10", "20"] {
+        library.leave_incomplete(Store::Steam, id, NOW).unwrap();
+    }
+    assert_eq!(counts(&library), (2, 0));
+
+    // Another window has the library.
+    folder.open().hide_incomplete(Store::Steam).unwrap();
+    assert_eq!(counts(&library), (2, 2));
+    drop(library);
+    let mut library = folder.open();
+    assert_eq!(counts(&library), (2, 2));
+
+    // The same two again, and then only one of them.
+    update(&mut library, &all, NOW);
+    assert_eq!(counts(&library), (2, 2), "also while it asks about them");
+    for id in ["10", "20"] {
+        library.leave_incomplete(Store::Steam, id, NOW).unwrap();
+    }
+    assert_eq!(counts(&library), (2, 2));
+    update(&mut library, &all, NOW);
+    library.leave_incomplete(Store::Steam, "10", NOW).unwrap();
+    finish(&mut library, &all[1], &[]);
+    assert_eq!(counts(&library), (1, 1));
+
+    // One more, and one that arrived before.
+    let listed = [listed("10"), played("20", 95), played("30", 95)];
+    update(&mut library, &listed, NOW);
+    for id in ["10", "20", "30"] {
+        library.leave_incomplete(Store::Steam, id, NOW).unwrap();
+    }
+    assert_eq!(counts(&library), (3, 1));
+}
+
+#[test]
+fn the_switches_are_on_until_someone_turns_them_off() {
+    let folder = Folder::new();
+    // The library has no account yet.
+    let mut library = folder.open();
+    assert!(library.syncs_on_its_own().unwrap());
+    assert!(library.uses(Store::Steam).unwrap());
+
+    library.save_uses(Store::Steam, false).unwrap();
+    assert!(!library.uses(Store::Steam).unwrap());
+    assert!(library.uses(Store::Xbox).unwrap(), "each store has its own");
+    assert!(library.syncs_on_its_own().unwrap());
+
+    // Another window syncs, and it does not wait for it.
+    start(&mut library, &[listed("10")]);
+    folder.open().save_syncs_on_its_own(false).unwrap();
+    assert!(!library.syncs_on_its_own().unwrap());
+    library.save_uses(Store::Steam, true).unwrap();
+    drop(library);
+
+    let library = folder.open();
+    assert!(!library.syncs_on_its_own().unwrap());
+    assert!(library.uses(Store::Steam).unwrap());
+    drop(library);
+
+    // A newer version could say something else.
+    folder
+        .sql()
+        .execute("UPDATE settings SET value = 'sometimes'", [])
+        .unwrap();
+    let library = folder.open();
+    assert!(library.syncs_on_its_own().unwrap());
+    assert!(library.uses(Store::Steam).unwrap());
+}
+
+#[test]
+fn a_program_without_achievements_is_only_new_once() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    let program = |minutes| ListedGame {
+        playtime_minutes: minutes,
+        ..program("10")
+    };
+    let asked = |library: &mut Library, minutes| {
+        update(library, &[program(minutes)], NOW);
+        !bring_all(library, NOW).is_empty()
+    };
+    assert!(asked(&mut library, Some(5)));
+    assert!(!asked(&mut library, Some(5)));
+    assert!(!asked(&mut library, None), "the store does not say");
+    assert!(asked(&mut library, Some(8)));
+    assert!(!asked(&mut library, Some(8)));
+    assert_eq!(library.games().unwrap(), []);
+
+    // It gets achievements, and now it is one more game.
+    update(&mut library, &[program(Some(9))], NOW);
+    finish(&mut library, &program(Some(9)), &[pending("a")]);
+    assert!(!asked(&mut library, Some(9)));
+    update(&mut library, &[program(Some(8))], NOW);
+    assert!(library.next_to_sync(Store::Steam).unwrap().is_some());
+}
+
+#[test]
+fn among_the_games_that_failed_as_many_times_the_one_that_was_played_goes_first() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    let mut all = ["10", "20", "30"].map(listed);
+    let fail_twice = |library: &mut Library, all: &[ListedGame]| {
+        start(library, all);
+        while let Some(game) = library.next_to_sync(Store::Steam).unwrap() {
+            library
+                .leave_failed(Store::Steam, &game.store_id, NOW)
+                .unwrap();
+        }
+    };
+    start(&mut library, &all);
+    bring_all(&mut library, NOW);
+    fail_twice(&mut library, &all);
+    all[2].playtime_minutes = Some(95);
+    update(&mut library, &all, NOW);
+    for _ in 0..2 {
+        library.leave_failed(Store::Steam, "30", NOW).unwrap();
+    }
+    assert!(
+        library
+            .end_without_the_incomplete(Store::Steam, NOW)
+            .unwrap()
+    );
+
+    update(&mut library, &all, NOW);
+    assert_eq!(bring_all(&mut library, NOW), ["30", "10", "20"]);
 }
