@@ -27,6 +27,7 @@ English · [Español](README.es.md)
 - **Brings in your Steam games**, with your hours and your achievements.
 - **Puts the closest ones first.** The shelf starts with the games that are missing the fewest achievements, and then shows the ones at 100%, the ones you have not started and the ones without achievements.
 - **Shows what is missing.** Each game opens with the achievements that you do not have, from the most common to the rarest, and the ones that you do. A secret stays secret until you ask.
+- **Finds anything by its name.** Press <kbd>Ctrl</kbd> <kbd>K</kbd> and write part of the name of a game or an achievement to go straight to it.
 - **Remembers when.** It keeps the date and time that Steam gives for each achievement.
 - **Speaks English and Spanish**, in light and in dark.
 - **Light and fast.** It is written in Rust, opens in under half a second and uses about 70 MB of memory. With 1,000 games, almost the same.<br><sub>Measured at rest on Windows 11 with a Ryzen 7 7800X3D, in December 2026.</sub>
