@@ -102,8 +102,8 @@ fn open(folder: Option<&Path>) -> Result<Opened, Box<dyn Error>> {
 /// The library could not be read. Why is already in the log.
 pub struct Unreadable;
 
-/// Reads a game through another connection, for the same reason as below. There is none if the
-/// library does not have it and no sync has it left.
+/// Reads a game through another connection, for the same reason as in [`save_theme`]. There is none
+/// if the library does not have it and no sync has it left.
 pub fn read_detail(
     folder: Option<&Path>,
     store: Store,
@@ -120,7 +120,7 @@ pub fn read_detail(
     })
 }
 
-/// Reads every game and achievement in the same way.
+/// Reads every game and achievement, also through another connection.
 pub fn read_search(folder: Option<&Path>) -> Result<Search, Unreadable> {
     let read = || -> Result<Search, Box<dyn Error>> {
         let folder = folder.ok_or("there is no folder")?;

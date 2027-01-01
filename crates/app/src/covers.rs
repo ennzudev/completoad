@@ -29,7 +29,7 @@ pub struct Wanted {
     pub size: Size<u32>,
 }
 
-/// Who shows images. Each one says which ones it needs, and does not take the ones of the other.
+/// Who shows images. Each one says which ones it needs, and does not take the ones of the others.
 #[derive(Clone, Copy)]
 pub enum Place {
     Shelf,
