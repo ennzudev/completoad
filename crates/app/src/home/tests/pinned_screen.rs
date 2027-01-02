@@ -571,7 +571,7 @@ fn everything_in_the_screen_works_with_the_keyboard(cx: &mut TestAppContext) {
 fn the_search_does_not_suggest_the_pinned_games(cx: &mut TestAppContext) {
     let mut app = open(cx, vec![all_pending(1), all_pending(2)]);
     let before = app.shown();
-    app.press("ctrl-k");
+    app.press(OPEN_SEARCH);
     let now = app.shown().into_iter();
     let found: Vec<_> = now
         .filter(|text| !text.is_empty() && !before.contains(text))

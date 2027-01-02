@@ -471,6 +471,11 @@ const CLOSE_MENU: &str = if cfg!(target_os = "macos") {
 } else {
     "Close the menu (Ctrl B)"
 };
+const OPEN_SEARCH: &str = if cfg!(target_os = "macos") {
+    "cmd-k"
+} else {
+    "ctrl-k"
+};
 const CONNECT: &str = "Connect and bring in my games";
 /// What the shelf has with both games.
 const BOTH_GAMES: [&str; 4] = [

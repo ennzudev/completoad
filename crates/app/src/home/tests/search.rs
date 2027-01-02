@@ -11,12 +11,6 @@ use gpui::{Pixels, Point, ScrollDelta, ScrollEvent, point, px, size};
 use super::{super::sync::Event, *};
 use crate::covers::Shown;
 
-const OPEN: &str = if cfg!(target_os = "macos") {
-    "cmd-k"
-} else {
-    "ctrl-k"
-};
-
 const FIELD: &str = "Find a game or an achievement";
 const NOTHING: &str = "Nothing with that name.";
 const ERROR: &str = "Completoad could not read your library.";
@@ -101,7 +95,7 @@ fn open(cx: &mut TestAppContext, prepare: impl FnOnce(&mut Library)) -> App {
 
 impl App {
     fn open_search(&mut self) {
-        self.press(OPEN);
+        self.press(OPEN_SEARCH);
         assert_eq!(self.focused().as_deref(), Some(FIELD));
     }
 
@@ -112,7 +106,7 @@ impl App {
 
     /// Opens the search and writes in it.
     pub(super) fn look_for(&mut self, text: &str) {
-        self.press(OPEN);
+        self.press(OPEN_SEARCH);
         self.type_in(text);
     }
 
@@ -206,7 +200,7 @@ fn the_search_opens_from_every_screen_of_the_menu(cx: &mut TestAppContext) {
         }
         for open in ["shortcut", "click"] {
             match open {
-                "shortcut" => app.press(OPEN),
+                "shortcut" => app.press(OPEN_SEARCH),
                 _ => app.click("menu-search"),
             }
             assert!(app.is_in_the_search(), "{screen} {open}");
@@ -215,7 +209,7 @@ fn the_search_opens_from_every_screen_of_the_menu(cx: &mut TestAppContext) {
 
             // Again, it is the same one.
             app.type_in("game 3");
-            app.press(OPEN);
+            app.press(OPEN_SEARCH);
             assert!(app.is_in_the_search());
             app.sees(&["game 3"]);
             assert_eq!(app.results(), ["Game 3, 0 of 2"]);
@@ -223,7 +217,7 @@ fn the_search_opens_from_every_screen_of_the_menu(cx: &mut TestAppContext) {
             app.press("escape");
             assert!(!app.is_searching());
             // It is always empty when it opens.
-            app.press(OPEN);
+            app.press(OPEN_SEARCH);
             assert!(app.is_in_the_search());
             app.does_not_see(&["game 3"]);
             app.press("escape");
@@ -234,7 +228,7 @@ fn the_search_opens_from_every_screen_of_the_menu(cx: &mut TestAppContext) {
 #[gpui::test]
 fn there_is_no_search_without_games(cx: &mut TestAppContext) {
     let no_search = |app: &mut App| {
-        app.press(OPEN);
+        app.press(OPEN_SEARCH);
         assert!(!app.is_searching());
         assert_eq!(app.cx.debug_bounds("menu-search"), None);
     };
@@ -250,7 +244,7 @@ fn there_is_no_search_without_games(cx: &mut TestAppContext) {
     app.write(KEY, "a-frog");
     app.click("connect");
     assert_eq!(app.buttons()[1], "Search");
-    app.press(OPEN);
+    app.press(OPEN_SEARCH);
     assert!(app.is_in_the_search());
     app.press("escape");
 
@@ -608,7 +602,7 @@ fn nothing_behind_the_search_moves(cx: &mut TestAppContext) {
     assert_eq!(app.shelf_top(), place);
 
     // A click where there is a cover only closes it.
-    app.press(OPEN);
+    app.press(OPEN_SEARCH);
     let cover = app.at("cover-steam-10");
     let free = point(cover.right() - px(5.), cover.bottom() - px(5.));
     assert!(!app.at("search").contains(&free));
@@ -722,7 +716,7 @@ fn the_search_works_while_a_sync_does(cx: &mut TestAppContext) {
 
     // A whole one, which starts and ends meanwhile, without the game that is open.
     app.click("cover-steam-3");
-    app.press(OPEN);
+    app.press(OPEN_SEARCH);
     app.home.update_in(&mut app.cx, |home, window, cx| {
         home.sync(Action::Sync, window, cx);
     });
@@ -789,7 +783,7 @@ fn a_library_that_cannot_be_read_can_be_tried_again(cx: &mut TestAppContext) {
         // So that nothing has the file open.
         app.home.update(&mut app.cx, |home, _| home.library = None);
         app.break_library(true);
-        app.press(OPEN);
+        app.press(OPEN_SEARCH);
         app.sees(&[ERROR, "Try again"]);
         assert!(app.is_in_the_search());
         app.type_in("game 2");
@@ -937,7 +931,7 @@ fn each_state_says_what_it_is(cx: &mut TestAppContext) {
     ];
     for (language, field, many, nothing, games) in states {
         let mut app = App::open_in(language, cx, Some(KEY), prepare);
-        app.press(OPEN);
+        app.press(OPEN_SEARCH);
         app.sees(&[field]);
         app.type_in("pond");
         app.sees(&games);
@@ -978,7 +972,7 @@ fn the_results_fit_in_their_space(cx: &mut TestAppContext) {
         };
         save(library, &[(named(1, &long), vec![lines])]);
     });
-    app.press(OPEN);
+    app.press(OPEN_SEARCH);
     assert_eq!(app.at("search").size, size(px(580.), px(60.)));
     app.type_in("very");
     let panel = app.at("search");

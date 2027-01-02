@@ -12,11 +12,6 @@ const LEFT: &str = "1 of 2 games to go";
 const REOPENED: &str = "They were left from last time.";
 pub(super) const OFFLINE: &str = "No internet";
 const INCOMPLETE: &str = "1 incomplete game";
-const OPEN_SEARCH: &str = if cfg!(target_os = "macos") {
-    "cmd-k"
-} else {
-    "ctrl-k"
-};
 
 pub(super) fn on_its_own(library: &mut Library) {
     library.save_syncs_on_its_own(true).unwrap();
