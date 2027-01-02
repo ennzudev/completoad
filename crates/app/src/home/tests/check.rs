@@ -366,6 +366,98 @@ fn a_check_that_failed_is_not_forgotten_while_the_others_fail(cx: &mut TestAppCo
     assert_eq!(try_again(&mut app), 0);
 }
 
+/// Only the second game is left of the check, and Steam works again.
+#[track_caller]
+fn trying_again_ends_the_check(app: &mut App, case: &str) {
+    app.steam.list();
+    app.steam.calls();
+    assert!(!app.shown().contains(&"Last check: now".to_owned()));
+    app.click("notice-button");
+    assert_eq!(achievements_of(&app.steam.calls()), ["2"], "{case}");
+    app.sees(&["Last check: now"]);
+}
+
+/// The sync that had to continue it fails before there is a new list.
+#[gpui::test]
+fn trying_again_continues_a_check_that_is_halfway(cx: &mut TestAppContext) {
+    type Fail = fn(&mut App);
+    let down = "Steam is not responding";
+    let ways: [(&str, &str, Fail); 4] = [
+        ("nobody asked for it", down, |app| {
+            app.steam.answer(LIST, 500, None, "");
+            app.minutes_pass(30);
+        }),
+        ("500", down, |app| {
+            app.steam.answer(LIST, 500, None, "");
+            app.click("menu-sync");
+        }),
+        ("429", down, |app| {
+            app.steam.answer(LIST, 429, None, "");
+            app.click("menu-sync");
+        }),
+        ("not saved", "Could not save", |app| {
+            app.home.update(&mut app.cx, |home, _| {
+                home.syncing = Some(Syncing {
+                    is_check: home.last_sync.next_is_a_check(CLOCK.get()),
+                    ..Syncing::default()
+                });
+            });
+            app.stop_with(library::Error::AchievementsMissing.into(), false);
+        }),
+    ];
+    for (case, title, fail) in ways {
+        let mut app = App::alone(cx);
+        app.click("menu-settings");
+        app.minutes_pass(5);
+        app.steam.fail("GetGameAchievements 2", Failure::Offline);
+        app.click("check");
+        app.sees(&["It stopped halfway. 1 of 2 games to go."]);
+        app.steam.works("GetGameAchievements 2");
+
+        fail(&mut app);
+        app.sees(&[title, "Try again"]);
+        trying_again_ends_the_check(&mut app, case);
+    }
+}
+
+/// The check that the person asked for fails, and the one that the app does a day later is cut when
+/// it already has its list.
+#[gpui::test]
+fn trying_again_continues_a_check_that_was_cut(cx: &mut TestAppContext) {
+    let down = "Steam is not responding";
+    let cut_by = |cx: &mut TestAppContext, button: &'static str| {
+        let mut app = App::alone(cx);
+        app.click("menu-settings");
+        app.steam.answer(LIST, 500, None, "");
+        app.click("check");
+        app.sees(&[down, "Try again"]);
+        app.steam.list();
+        app.click("change-key");
+        app.cx.simulate_input(OTHER_KEY);
+        app.computer_sleeps(DAY);
+        app.meanwhile("GetGameAchievements 2", move |app| app.click(button));
+        app.steam
+            .answer("GetPlayerSummaries", 403, None, "<html></html>");
+        app.minutes_pass(1);
+        app.it_happened();
+        app
+    };
+
+    let mut app = cut_by(cx, "save-key");
+    app.sees(&[
+        "Steam rejected your key. Check it or create another one.",
+        "It stopped halfway. 1 of 2 games to go.",
+        down,
+    ]);
+    trying_again_ends_the_check(&mut app, "a new key");
+
+    let mut app = cut_by(cx, "use-steam");
+    app.steam.answer(LIST, 500, None, "");
+    app.click("use-steam");
+    app.sees(&["It stopped halfway. 1 of 2 games to go.", down]);
+    trying_again_ends_the_check(&mut app, "Steam was off");
+}
+
 /// They are the ones of the design.
 #[gpui::test]
 fn the_bar_and_the_switch_have_their_size(cx: &mut TestAppContext) {

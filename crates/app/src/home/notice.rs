@@ -2,7 +2,8 @@
 
 use completoad_core::{
     i18n::{TextId, Time},
-    library, steam,
+    library::{self, SyncState},
+    steam,
 };
 
 use super::{Action, Home, SavedKey, sync::Syncing};
@@ -64,7 +65,8 @@ pub struct Stopped {
     /// arrive: the ones that are left are from an earlier sync, and continuing with them would not
     /// bring what has changed since then.
     pub left: u32,
-    /// Whether a check of the whole library did not get its list. Trying again has to check it.
+    /// Whether a check of the whole library did not get its list. Trying again has to check it,
+    /// unless there is one halfway: that one continues.
     pub is_check: bool,
 }
 
@@ -130,13 +132,15 @@ impl Notice {
     }
 
     /// `tries_alone` is whether the app is going to sync again without anyone asking.
-    fn stopped(stopped: Stopped, total: u32, tries_alone: bool) -> Self {
+    fn stopped(stopped: Stopped, last_sync: &SyncState, tries_alone: bool) -> Self {
         let Stopped {
             trouble,
             left,
             is_check,
         } = stopped;
-        let again = if is_check {
+        let total = last_sync.total;
+        // Not when it stopped but now, because one that was cut later also leaves it halfway.
+        let again = if is_check && !last_sync.checking {
             Action::Check
         } else {
             Action::Sync
@@ -221,12 +225,11 @@ impl Home {
             }
             SavedKey::Ready(_) => {}
         }
-        let total = self.last_sync.total;
         if let Some(stopped) = self.stopped {
             let tries_alone = self.syncs_on_its_own.is_on;
-            return Some(Notice::stopped(stopped, total, tries_alone));
+            return Some(Notice::stopped(stopped, &self.last_sync, tries_alone));
         }
-        let left = self.last_sync.left;
+        let SyncState { left, total, .. } = self.last_sync;
         if left > 0 {
             let is_about_to = self.syncs_on_its_own.is_on || self.library.is_none();
             if self.brings_the_rest && is_about_to {
