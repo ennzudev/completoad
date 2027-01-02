@@ -139,6 +139,12 @@ impl App {
         self.cx.run_until_parked_with_frame();
     }
 
+    /// The addresses of the images that are in memory.
+    pub(super) fn images(&mut self) -> Vec<String> {
+        self.cx.run_until_parked_with_frame();
+        (self.home).read_with(&self.cx, |home, cx| home.images.read(cx).in_memory())
+    }
+
     /// The name that a screen reader says for what has the focus.
     pub(super) fn focused(&mut self) -> Option<String> {
         self.cx.run_until_parked_with_frame();
@@ -800,22 +806,17 @@ fn the_shelf_keeps_its_images_and_the_game_lets_go_of_its_own(cx: &mut TestAppCo
         }
     };
     let mut app = App::open(cx, Some(KEY), with_covers);
-    let in_memory = |app: &mut App| {
-        app.cx.run_until_parked_with_frame();
-        app.home
-            .read_with(&app.cx, |home, cx| home.images.read(cx).in_memory())
-    };
     let shelf = ["1/small.png", "2/small.png", "3/small.png"];
-    assert_eq!(in_memory(&mut app), shelf);
+    assert_eq!(app.images(), shelf);
     app.click("cover-steam-2");
     let mut with_game = [&shelf[..], &["2/icon.png", "2/large.png"]].concat();
     with_game.sort_unstable();
-    assert_eq!(in_memory(&mut app), with_game);
+    assert_eq!(app.images(), with_game);
     for back in ["back", "menu-shelf"] {
         app.click(back);
-        assert_eq!(in_memory(&mut app), shelf, "{back}");
+        assert_eq!(app.images(), shelf, "{back}");
         app.click("cover-steam-2");
     }
     app.click("menu-settings");
-    assert_eq!(in_memory(&mut app), shelf);
+    assert_eq!(app.images(), shelf);
 }

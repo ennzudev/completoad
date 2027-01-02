@@ -67,7 +67,7 @@ impl App {
         self.cx.run_until_parked_with_frame();
     }
 
-    fn scroll_pinned_to(&mut self, to: crate::rows::Move) {
+    pub(super) fn scroll_pinned_to(&mut self, to: crate::rows::Move) {
         self.home.update(&mut self.cx, |home, cx| {
             (home.pinned_screen).update(cx, |pinned, cx| pinned.scroll(to, cx));
         });
@@ -172,6 +172,44 @@ fn every_number_is_the_same_one(cx: &mut TestAppContext) {
     app.all_say(1, "achievement to finish 1 game");
     finish(&mut app, &mut library, 3, &[unlocked("000")]);
     app.all_say(0, "pinned games");
+}
+
+/// The letters of the tests are not the ones of the app: all of them are as wide. This is about the
+/// header, which has to measure the same places where things are drawn.
+#[gpui::test]
+fn the_toad_that_is_drawn_does_not_touch_the_title(cx: &mut TestAppContext) {
+    let (mut whole, mut smaller, mut none) = (0, 0, 0);
+    for games in [vec![3], vec![26], vec![318], vec![400, 400, 328]] {
+        let missing: u32 = games.iter().sum();
+        let mut app = open(cx, games.into_iter().map(all_pending).collect());
+        for menu_is_open in [true, false] {
+            for width in [960., 1_000., 1_180., 1_240., 1_253., 1_600.] {
+                app.resize(width, 640.);
+                let (number, title) = (app.bounds("pinned-number"), app.bounds("pinned-title"));
+                let toad = app.cx.debug_bounds("pinned-toad");
+                let case = format!(
+                    "{missing}, {width}, open menu: {menu_is_open}: {number:?} {title:?} {toad:?}"
+                );
+                assert!(number.right() < title.left(), "{case}");
+                assert!(title.right() < px(width), "{case}");
+                let Some(toad) = toad else {
+                    none += 1;
+                    continue;
+                };
+                assert!(title.right() < toad.left(), "{case}");
+                if [px(150.), px(180.), px(236.)].contains(&toad.size.width) {
+                    whole += 1;
+                } else {
+                    smaller += 1;
+                }
+            }
+            app.press(SWITCH);
+        }
+    }
+    assert!(
+        whole > 0 && smaller > 0 && none > 0,
+        "{whole} {smaller} {none}"
+    );
 }
 
 #[gpui::test]

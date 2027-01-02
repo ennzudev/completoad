@@ -8,9 +8,12 @@ use gpui::{px, size};
 
 use super::{
     super::sync::Event,
+    closed_menu::SWITCH,
     game::{achievement, games, unlocked},
+    pinned_screen::pending,
     *,
 };
+use crate::covers::Place;
 
 /// Games to finish, where each one is missing as many achievements as its number. These are pinned,
 /// in this order.
@@ -64,6 +67,130 @@ pub(super) fn finish(app: &mut App, library: &mut Library, id: u32, all: &[Achie
         total: 4,
         finished: Some(Finished::Saved(saved.unwrap().unwrap())),
     }));
+}
+
+/// Games with a cover, where each one is missing an achievement with its icon. All of them are
+/// pinned, the last one first, so the menu and the shelf do not begin with the same ones.
+pub(super) fn with_images(count: u32) -> impl FnOnce(&mut Library) {
+    move |library| {
+        let mut games = listed(count);
+        for game in &mut games {
+            game.cover = Some(format!("{}/cover.png", game.store_id));
+        }
+        library.start_sync(Store::Steam, ACCOUNT, &games).unwrap();
+        for game in games.iter().rev() {
+            let one = Achievement {
+                icon: Some(format!("{}/icon.png", game.store_id)),
+                ..pending("a")
+            };
+            library
+                .finish_game(Store::Steam, game, &[one], NOW)
+                .unwrap();
+            library.pin(Store::Steam, &game.store_id).unwrap();
+        }
+    }
+}
+
+impl App {
+    /// The images that a place asked for. The others may need some of them too.
+    pub(super) fn asked_by(&mut self, place: Place) -> Vec<String> {
+        self.cx.run_until_parked_with_frame();
+        (self.home).read_with(&self.cx, |home, cx| home.images.read(cx).asked_by(place))
+    }
+}
+
+#[track_caller]
+fn has(images: &[String], some: &[&str]) {
+    for one in some {
+        assert!(images.iter().any(|image| image == one), "{one}: {images:?}");
+    }
+}
+
+#[track_caller]
+fn has_none(images: &[String], some: &[impl AsRef<str>]) {
+    for one in some {
+        let one = one.as_ref();
+        assert!(
+            !images.iter().any(|image| image == one),
+            "{one}: {images:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn the_screen_only_has_the_images_that_are_seen(cx: &mut TestAppContext) {
+    let mut app = App::open(cx, Some(KEY), with_images(40));
+    app.cx.simulate_resize(size(px(960.), px(640.)));
+    assert!(app.asked_by(Place::Pinned).is_empty());
+    let (first, last) = (
+        ["40/cover.png", "40/icon.png"],
+        ["1/cover.png", "1/icon.png"],
+    );
+
+    app.click("menu-pinned");
+    let asked = app.asked_by(Place::Pinned);
+    has(&asked, &first);
+    has_none(&asked, &last);
+    has(&app.images(), &first);
+
+    app.scroll_pinned_to(crate::rows::Move::End);
+    let asked = app.asked_by(Place::Pinned);
+    has(&asked, &last);
+    has_none(&asked, &first);
+    has(&app.images(), &last);
+    has_none(&app.images(), &["40/icon.png"]);
+
+    // Someone who comes back from a game finds them there.
+    app.click("pinned-1");
+    assert_eq!(app.asked_by(Place::Pinned), asked);
+    app.click("back");
+    for through in ["pinned-1", "menu-pinned"] {
+        for leave in ["menu-shelf", "menu-settings"] {
+            app.click("menu-pinned");
+            app.scroll_pinned_to(crate::rows::Move::End);
+            app.click(through);
+            has(&app.images(), &["1/icon.png"]);
+            app.click(leave);
+            let case = format!("{through} {leave}");
+            assert!(app.asked_by(Place::Pinned).is_empty(), "{case}");
+            let icons = app
+                .images()
+                .into_iter()
+                .filter(|one| one.ends_with("icon.png"));
+            assert_eq!(icons.count(), 0, "{case}");
+        }
+    }
+}
+
+#[gpui::test]
+fn the_menu_only_has_the_covers_of_its_list(cx: &mut TestAppContext) {
+    let mut app = App::open(cx, Some(KEY), with_images(60));
+    app.cx.simulate_resize(size(px(960.), px(640.)));
+    let asked = app.asked_by(Place::Menu);
+    has(&asked, &["60/cover.png"]);
+    has_none(&asked, &["1/cover.png", "60/icon.png"]);
+
+    // The shelf has its own ones, and it is not in front of the menu.
+    let shelf = app.asked_by(Place::Shelf);
+    let only_there = asked.iter().filter(|one| !shelf.contains(one));
+    let only_there: Vec<_> = only_there.map(String::as_str).collect();
+    assert!(!only_there.is_empty());
+    has(&app.images(), &only_there);
+
+    app.press(SWITCH);
+    assert!(app.asked_by(Place::Menu).is_empty());
+    has_none(&app.images(), &only_there);
+    app.press(SWITCH);
+    assert_eq!(app.asked_by(Place::Menu), asked);
+    has(&app.images(), &only_there);
+
+    app.home.update(&mut app.cx, |home, cx| {
+        home.menu_list.scroll_to_end();
+        cx.notify();
+    });
+    let now = app.asked_by(Place::Menu);
+    has(&now, &["1/cover.png"]);
+    has_none(&now, &["60/cover.png"]);
 }
 
 #[gpui::test]

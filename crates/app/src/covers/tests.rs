@@ -65,6 +65,12 @@ impl CoverImages {
         paths.sort_unstable();
         paths
     }
+
+    /// The addresses of the images that a place asked for.
+    pub fn asked_by(&self, place: Place) -> Vec<String> {
+        let asked = self.asked[place as usize].iter();
+        asked.map(|one| one.picture.path.clone()).collect()
+    }
 }
 
 pub fn png(width: u32, height: u32) -> Vec<u8> {
