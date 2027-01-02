@@ -47,8 +47,8 @@ impl Render for Home {
             }
             Screen::Game(detail) => {
                 let detail = detail.clone();
-                let can_sync = self.can_run(Action::Sync);
-                detail.update(cx, |detail, _| detail.allow_sync(can_sync));
+                let (can_sync, keeps_focus) = (self.can_run(Action::Sync), self.keeps_focus());
+                detail.update(cx, |detail, _| detail.allow_sync(can_sync, keeps_focus));
                 // Its cover goes up to the top of the window.
                 let detail = div().flex_1().min_w_0().h_full().child(detail);
                 div().size_full().flex().child(self.menu(cx)).child(detail)
@@ -171,12 +171,29 @@ impl Home {
         style: Style,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let is_on = self.can_run(action);
         let (id, label) = action.button();
+        self.button_that_says(id, label, action, style, cx)
+    }
+
+    pub(super) fn button_that_says(
+        &self,
+        id: &'static str,
+        label: TextId,
+        action: Action,
+        style: Style,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let is_on = self.can_run(action);
         let label = self.texts.get(label);
-        button(id, label, style, is_on, &Colors::of(cx)).when(is_on, |button| {
-            button.on_click(cx.listener(move |home, _, window, cx| home.run(action, window, cx)))
-        })
+        let colors = Colors::of(cx);
+        button(id, label, style, is_on, &colors)
+            .when(!is_on && self.keeps_focus(), |button| {
+                keep_focus(button.focusable(), &colors)
+            })
+            .when(is_on, |button| {
+                button
+                    .on_click(cx.listener(move |home, _, window, cx| home.run(action, window, cx)))
+            })
     }
 
     pub(super) fn title(&self, text: TextId) -> Stateful<Div> {
@@ -246,13 +263,26 @@ pub fn button(
         .child(label)
         .when(!is_on, |button| button.aria_disabled(true).opacity(0.55))
         .when(is_on, |button| {
-            button
-                .focusable()
+            keep_focus(button.focusable(), colors)
                 .tab_stop(true)
                 .cursor_pointer()
                 .hover(|button| button.bg(hover))
-                .focus_visible(|button| button.shadow(ring(colors.background, colors.text)))
         })
+}
+
+/// Tells a screen reader how far a bar is, from 0 to 1.
+pub fn says_how_far(bar: Div, id: &'static str, done: f32) -> Stateful<Div> {
+    bar.id(id)
+        .debug_selector(|| id.to_owned())
+        .role(Role::ProgressIndicator)
+        .aria_numeric_value(f64::from(done * 100.).round())
+        .aria_min_numeric_value(0.)
+        .aria_max_numeric_value(100.)
+}
+
+/// Shows that a button has the focus of the keyboard. One that stops working can still have it.
+pub fn keep_focus(button: Stateful<Div>, colors: &Colors) -> Stateful<Div> {
+    button.focus_visible(|button| button.shadow(ring(colors.background, colors.text)))
 }
 
 /// Goes around what has the focus of the keyboard, without moving anything.

@@ -2,7 +2,7 @@
 
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
 
-use crate::moment::Moment;
+use crate::moment::{Ago, Moment, When};
 
 /// A language the app can be shown in.
 pub struct Language {
@@ -180,6 +180,54 @@ impl Variable for Moment {
     }
 }
 
+impl Variable for Ago {
+    fn add_to<'a>(&'a self, variables: &mut FluentArgs<'a>, _: &'static str) {
+        let (unit, count) = match *self {
+            Self::Now => ("now", 0),
+            Self::Minutes(count) => ("minutes", count),
+            Self::Hours(count) => ("hours", count),
+            Self::Days(count) => ("days", count),
+        };
+        variables.set("unit", unit);
+        variables.set("count", count);
+    }
+
+    #[cfg(test)]
+    fn example(number: u32) -> Self {
+        match number {
+            0 => Self::Now,
+            1 => Self::Minutes(1),
+            2 => Self::Hours(2),
+            _ => Self::Days(number),
+        }
+    }
+}
+
+/// It also gives everything that a [`Moment`] does.
+impl Variable for When {
+    fn add_to<'a>(&'a self, variables: &mut FluentArgs<'a>, name: &'static str) {
+        let (when, at) = match self {
+            Self::Now(at) => ("now", at),
+            Self::Today(at) => ("today", at),
+            Self::Yesterday(at) => ("yesterday", at),
+            Self::Before(at) => ("before", at),
+        };
+        variables.set("when", when);
+        at.add_to(variables, name);
+    }
+
+    #[cfg(test)]
+    fn example(number: u32) -> Self {
+        let at = Moment::example(number);
+        match number {
+            0 => Self::Now(at),
+            1 => Self::Today(at),
+            2 => Self::Yesterday(at),
+            _ => Self::Before(at),
+        }
+    }
+}
+
 text_ids! {
     AppName => "app-name",
     LibraryEmpty => "library-empty",
@@ -192,6 +240,7 @@ text_ids! {
     ConnectTitle => "connect-title",
     ConnectIntro => "connect-intro",
     ConnectNoteKey => "connect-note-key",
+    ConnectNoteAuto => "connect-note-auto",
     ConnectNoteData => "connect-note-data",
     ConnectStepOpen => "connect-step-open",
     ConnectOpenPage => "connect-open-page",
@@ -205,6 +254,7 @@ text_ids! {
     MenuShelf => "menu-shelf",
     MenuSettings => "menu-settings",
     MenuSyncing => "menu-syncing",
+    MenuCheckProgress { done, total } => "menu-check-progress",
     MenuConnectStore => "menu-connect-store",
 
     SearchField => "search-field",
@@ -249,8 +299,10 @@ text_ids! {
     DetailNotUpdated => "detail-not-updated",
     DetailLeftLibrary => "detail-left-library",
     DetailNoDataYet => "detail-no-data-yet",
+    Day { at: Moment } => "day",
     Date { at: Moment } => "date",
     TimeOfDay { at: Moment } => "time",
+    TimeAgo { ago: Ago } => "ago",
 
     ImportTitle => "import-title",
     NoticeImporting { done, total } => "notice-importing",
@@ -263,6 +315,7 @@ text_ids! {
     NoticeLeftReopen => "notice-left-reopen",
     NoticeOfflineTitle => "notice-offline-title",
     NoticeOffline => "notice-offline",
+    NoticeOfflineAuto => "notice-offline-auto",
     NoticeKeyRejectedTitle => "notice-key-rejected-title",
     NoticeKeyRejected => "notice-key-rejected",
     NoticeKeyUnreadableTitle => "notice-key-unreadable-title",
@@ -284,8 +337,24 @@ text_ids! {
     ThemeLight => "theme-light",
     ThemeDark => "theme-dark",
     ThemeSystem => "theme-system",
+    SettingsSync => "settings-sync",
+    SettingsAutoSync => "settings-auto-sync",
+    SettingsAutoSyncDetail => "settings-auto-sync-detail",
+    SettingsFullCheck => "settings-full-check",
+    SettingsFullCheckDetail => "settings-full-check-detail",
+    SettingsFullCheckLast { when: When } => "settings-full-check-last",
+    SettingsFullCheckProgress { done, total } => "settings-full-check-progress",
+    SettingsFullCheckLeft { left, total } => "settings-full-check-left",
+    SettingsFullCheckWait => "settings-full-check-wait",
+    SettingsFullCheckOff => "settings-full-check-off",
+    SettingsFullCheckRunning => "settings-full-check-running",
+    SettingsFullCheckContinue => "settings-full-check-continue",
     SettingsStores => "settings-stores",
     StoreSteam => "store-steam",
+    StoreSync { store: String } => "store-sync",
+    StoreUse { store: String } => "store-use",
+    StoreLastSync { ago: Ago } => "store-last-sync",
+    StoreOff => "store-off",
     StoreConnected => "store-connected",
     StoreNotConnected => "store-not-connected",
     SettingsNewKey => "settings-new-key",
@@ -298,6 +367,8 @@ text_ids! {
 
     ButtonCancel => "button-cancel",
     ButtonSync => "button-sync",
+    ButtonCheck => "button-check",
+    ButtonChecking => "button-checking",
     ButtonChangeKey => "button-change-key",
     ButtonRetry => "button-retry",
     ButtonContinue => "button-continue",
@@ -411,7 +482,7 @@ fn load(language: &Language) -> Result<FluentBundle<FluentResource>, String> {
         .map_err(|error| format!("`{}` is not a language tag: {error}", language.tag))?;
     let mut bundle = FluentBundle::new(vec![tag]);
     // The variables are all numbers and times, so they need no marks to keep them apart from text
-    // that is written in the other direction. The only name goes to a screen reader, which has no
+    // that is written in the other direction. The names only go to a screen reader, which has no
     // direction.
     bundle.set_use_isolating(false);
     (language.write_numbers)(&mut bundle);
@@ -680,6 +751,42 @@ mod tests {
         }
     }
 
+    /// A text that says how long ago something was, or when, says it as the text that only has that.
+    #[test]
+    fn how_long_ago_and_when_are_different_in_each_case() {
+        let at = Moment::example(20);
+        for tag in ["en", "es"] {
+            let texts = Texts::for_tag(tag);
+            let all = [
+                Ago::Now,
+                Ago::Minutes(2),
+                Ago::Hours(2),
+                Ago::Days(2),
+                Ago::Days(8_204),
+            ];
+            let agos: BTreeSet<_> = all.map(|ago| texts.get(TextId::TimeAgo { ago })).into();
+            assert_eq!(agos.len(), all.len(), "{agos:?}");
+            assert!(agos.iter().any(|ago| ago.contains("8,204")), "{agos:?}");
+            for ago in all {
+                let sync = texts.get(TextId::StoreLastSync { ago });
+                assert!(sync.contains(&texts.get(TextId::TimeAgo { ago })), "{sync}");
+            }
+
+            let all = [When::Now(at), When::Today(at), When::Yesterday(at)];
+            let last = |when| texts.get(TextId::SettingsFullCheckLast { when });
+            let time = texts.get(TextId::TimeOfDay { at });
+            let (day, before) = (texts.get(TextId::Day { at }), last(When::Before(at)));
+            assert!(before.contains(&day) && before.contains(&time), "{before}");
+            assert!(texts.get(TextId::Date { at }).contains(&day));
+            let mut names: BTreeSet<_> = all.map(last).into();
+            assert!(!last(When::Now(at)).contains(&time));
+            assert!(last(When::Today(at)).contains(&time));
+            assert!(last(When::Yesterday(at)).contains(&time));
+            names.insert(before);
+            assert_eq!(names.len(), 4, "{names:?}");
+        }
+    }
+
     #[test]
     fn one_uses_the_singular() {
         for tag in ["en", "es"] {
@@ -706,6 +813,14 @@ mod tests {
             });
             differs(|count| TextId::NoticeLeftTitle {
                 left: count,
+                total: count,
+            });
+            differs(|count| TextId::SettingsFullCheckLeft {
+                left: count,
+                total: count,
+            });
+            differs(|count| TextId::SettingsFullCheckProgress {
+                done: count,
                 total: count,
             });
         }

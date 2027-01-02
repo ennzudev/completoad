@@ -53,7 +53,7 @@ impl Folder {
 
     fn leave_incomplete(&mut self, name: &str) {
         self.library
-            .leave_incomplete(Store::Steam, &game(name).store_id)
+            .leave_incomplete(Store::Steam, &game(name).store_id, NOW)
             .unwrap();
     }
 

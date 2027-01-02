@@ -1,17 +1,23 @@
 //! What each situation shows. Steam is a fake one, and the password store is the one that GPUI has
 //! for tests, in memory. Every key, account and game is made up.
 
+mod alone;
+mod check;
 mod game;
 mod notices;
 mod search;
 mod settings;
 mod syncing;
 
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    sync::Mutex,
+};
 
 use completoad_core::{
-    covers::{Covers, Picture},
-    library::{Details, ListedGame, Store},
+    covers::{Covers, Downloaded, Picture},
+    library::{Details, ListedGame, Store, Timestamp},
     steam::{Failure, Key, Request, Response},
 };
 use futures::FutureExt;
@@ -28,6 +34,26 @@ const OTHER_KEY: &str = "FEDCBA9876543210FEDCBA9876543210";
 const ACCOUNT: &str = "70000000000000001";
 const OTHER_ACCOUNT: &str = "70000000000000002";
 const CREDENTIAL: &str = "a name for the tests";
+/// When everything begins to happen.
+const NOW: Timestamp = Timestamp(1_700_000_000);
+
+thread_local! {
+    /// The clock of the system.
+    static CLOCK: Cell<Timestamp> = const { Cell::new(NOW) };
+    /// What someone does while Steam answers a call, and the call.
+    static MEANWHILE: RefCell<Option<Meanwhile>> = const { RefCell::new(None) };
+}
+
+type Meanwhile = (String, Box<dyn FnOnce()>);
+
+/// Something happens in the middle of a sync. Everything in a test is in the same thread.
+fn meanwhile(call: &str) {
+    let act = MEANWHILE.take();
+    match act {
+        Some((expected, act)) if expected == call => act(),
+        other => MEANWHILE.set(other),
+    }
+}
 
 /// Answers each call with what a test decides, and remembers which ones there were.
 #[derive(Default)]
@@ -36,6 +62,8 @@ struct FakeSteam {
     calls: Mutex<Vec<String>>,
     /// The images that were downloaded.
     images: Mutex<Vec<String>>,
+    /// What the account has: the id of each game, its name and its minutes.
+    games: Mutex<Vec<(u32, String, u32)>>,
 }
 
 impl Transport for FakeSteam {
@@ -45,6 +73,7 @@ impl Transport for FakeSteam {
         let with_game = game.map(|(_, game)| format!("{call} {game}"));
         let name = with_game.clone().unwrap_or_else(|| call.clone());
         self.calls.lock().unwrap().push(name.clone());
+        meanwhile(&name);
 
         let answers = self.answers.lock().unwrap();
         let answer = answers.get(&name).or_else(|| answers.get(&call));
@@ -55,13 +84,13 @@ impl Transport for FakeSteam {
 }
 
 impl Download for FakeSteam {
-    fn download(&self, picture: &Picture) -> Option<Vec<u8>> {
+    fn download(&self, picture: &Picture, _: Option<Timestamp>) -> Downloaded {
         assert!(
             picture.path.ends_with(".png"),
             "nobody expected {picture:?}"
         );
         self.images.lock().unwrap().push(picture.path.clone());
-        Some(crate::covers::tests::png(20, 30))
+        Downloaded::Image(crate::covers::tests::png(20, 30))
     }
 }
 
@@ -77,14 +106,7 @@ impl FakeSteam {
             None,
             r#"{"response":{"players":[{}]}}"#,
         );
-        steam.answer(
-            "GetOwnedGames",
-            200,
-            None,
-            r#"{"response":{"game_count":2,"games":[
-                {"appid":1,"name":"Lily Pads","playtime_forever":60},
-                {"appid":2,"name":"Pond Racer","playtime_forever":5}]}}"#,
-        );
+        steam.owns(&[(1, "Lily Pads", 60), (2, "Pond Racer", 5)]);
         steam.answer("GetItems", 200, None, r#"{"response":{"store_items":[]}}"#);
         steam.answer(
             "GetGameAchievements",
@@ -117,9 +139,46 @@ impl FakeSteam {
         answers.insert(call.to_owned(), Ok(response));
     }
 
+    /// The account has these games from now on, each one with its minutes.
+    fn owns(&self, games: &[(u32, &str, u32)]) {
+        let games = games
+            .iter()
+            .map(|&(id, name, time)| (id, name.to_owned(), time));
+        *self.games.lock().unwrap() = games.collect();
+        self.list();
+    }
+
+    /// Someone plays every game for a minute, so there may be something new in all of them.
+    fn plays(&self) {
+        for (_, _, minutes) in &mut *self.games.lock().unwrap() {
+            *minutes += 1;
+        }
+        self.list();
+    }
+
+    fn list(&self) {
+        let games = self.games.lock().unwrap();
+        let listed = games.iter().map(|(id, name, minutes)| {
+            format!(r#"{{"appid":{id},"name":"{name}","playtime_forever":{minutes}}}"#)
+        });
+        let listed = listed.collect::<Vec<_>>().join(",");
+        let count = games.len();
+        let list = format!(r#"{{"response":{{"game_count":{count},"games":[{listed}]}}}}"#);
+        self.answer("GetOwnedGames", 200, None, &list);
+    }
+
     fn fail(&self, call: &str, failure: Failure) {
         let mut answers = self.answers.lock().unwrap();
         answers.insert(call.to_owned(), Err(failure));
+    }
+
+    /// A call answers again what it did at the beginning.
+    fn works(&self, call: &str) {
+        let first = Self::with_two_games().answers.into_inner().unwrap();
+        let mut answers = self.answers.lock().unwrap();
+        answers.remove(call);
+        let answer = first.into_iter().find(|(name, _)| name == call);
+        answers.extend(answer);
     }
 
     /// The calls since the last time that a test asked.
@@ -129,15 +188,17 @@ impl FakeSteam {
 }
 
 /// The window, as someone who uses the app finds it.
+#[derive(Clone)]
 struct App {
     home: Entity<Home>,
     cx: VisualTestContext,
     steam: Arc<FakeSteam>,
-    folder: TempDir,
+    folder: Rc<TempDir>,
 }
 
 impl App {
-    /// `prepare` leaves the library as it was when the app was closed.
+    /// `prepare` leaves the library as it was when the app was closed. The app does not sync on its
+    /// own, unless that is what it leaves.
     fn open(
         cx: &mut TestAppContext,
         key: Option<&str>,
@@ -154,9 +215,13 @@ impl App {
     ) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let mut library = Library::open(&folder.path().join("library.db")).unwrap();
+        library.save_syncs_on_its_own(false).unwrap();
         prepare(&mut library);
+        CLOCK.set(NOW);
         let opened = Opened {
             theme: library.theme().unwrap(),
+            syncs_on_its_own: library.syncs_on_its_own().unwrap(),
+            uses_steam: library.uses(Store::Steam).unwrap(),
             contents: Contents::read(&library).unwrap(),
             library,
             covers: Arc::new(Covers::open(folder.path())),
@@ -166,6 +231,7 @@ impl App {
             cx.update(|cx| cx.write_credentials(CREDENTIAL, ACCOUNT, key.as_bytes()))
                 .detach();
         }
+        close(cx);
         let steam = Arc::new(FakeSteam::with_two_games());
         let path = folder.path().to_owned();
         let (home, cx) = open_in(language, cx, Ok(opened), Some(path), steam.clone());
@@ -173,7 +239,7 @@ impl App {
             home,
             cx,
             steam,
-            folder,
+            folder: Rc::new(folder),
         }
     }
 
@@ -196,6 +262,33 @@ impl App {
         app.click("connect");
         assert_eq!(app.steam.calls().len(), 7);
         app
+    }
+
+    /// Time passes, both in the clock of the system and in what the app waits for.
+    fn minutes_pass(&mut self, minutes: i64) {
+        for _ in 0..minutes {
+            self.computer_sleeps(60);
+            self.cx.advance_clock(Duration::from_secs(60));
+        }
+        self.cx.run_until_parked_with_frame();
+    }
+
+    /// Only the clock of the system goes on.
+    fn computer_sleeps(&self, seconds: i64) {
+        CLOCK.set(Timestamp(CLOCK.get().0 + seconds));
+    }
+
+    /// Someone does something while Steam answers the next call with this name.
+    fn meanwhile(&self, call: &str, act: impl FnOnce(&mut Self) + 'static) {
+        let mut app = self.clone();
+        let before = MEANWHILE.replace(Some((call.to_owned(), Box::new(move || act(&mut app)))));
+        assert!(before.is_none(), "what was before never happened");
+    }
+
+    /// Whether what had to happen in the middle of a sync did.
+    #[track_caller]
+    fn it_happened(&self) {
+        assert!(MEANWHILE.take().is_none(), "nobody asked for that");
     }
 
     /// What each button says, in the order of the keyboard. The games of the shelf and the buttons
@@ -307,7 +400,9 @@ fn open_in(
     let connection = Connection {
         transport: steam.clone(),
         covers: steam,
-        sleep: |_| {},
+        sleep: |_, _| meanwhile("a pause"),
+        now: || CLOCK.get(),
+        zone: || TimeZone::UTC,
         credential: CREDENTIAL.to_owned(),
     };
     let (home, cx) = cx.add_window_view(|window, cx| {
@@ -323,6 +418,15 @@ fn open_in(
     cx.simulate_accessibility_activation();
     cx.run_until_parked_with_frame();
     (home, cx)
+}
+
+/// Someone closes the app. Otherwise it would go on next to the one that opens, with the same clock.
+fn close(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        for window in cx.windows() {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        }
+    });
 }
 
 /// Everything that the window tells a screen reader.
@@ -373,7 +477,7 @@ fn closed(cx: &mut TestAppContext, problem: Problem, folder: Option<PathBuf>) ->
         home,
         cx,
         steam,
-        folder: tempfile::tempdir().unwrap(),
+        folder: Rc::new(tempfile::tempdir().unwrap()),
     }
 }
 

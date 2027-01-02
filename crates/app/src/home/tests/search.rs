@@ -2,7 +2,7 @@
 
 use completoad_core::{
     covers::{Kind, Picture},
-    library::{self, Achievement, Timestamp},
+    library::{self, Achievement},
     shelf::Shelf,
     steam::{Finished, Progress},
 };
@@ -10,8 +10,6 @@ use gpui::{Pixels, Point, ScrollDelta, ScrollEvent, point, px, size};
 
 use super::{super::sync::Event, *};
 use crate::covers::Shown;
-
-const NOW: Timestamp = Timestamp(1_700_000_000);
 
 const OPEN: &str = if cfg!(target_os = "macos") {
     "cmd-k"
@@ -742,7 +740,7 @@ fn the_shelf_is_behind_if_the_game_goes_away(cx: &mut TestAppContext) {
         let mut all: Vec<_> = (1..=3).map(|id| named(id, &format!("Game {id}"))).collect();
         all.push(named(4, "Game 4"));
         library.start_sync(Store::Steam, ACCOUNT, &all).unwrap();
-        library.leave_incomplete(Store::Steam, "4").unwrap();
+        library.leave_incomplete(Store::Steam, "4", NOW).unwrap();
     });
     app.click("cover-steam-4");
     app.look_for("game");
@@ -904,7 +902,7 @@ fn each_state_says_what_it_is(cx: &mut TestAppContext) {
             named(4, "New Pond"),
         ];
         library.start_sync(Store::Steam, ACCOUNT, &now).unwrap();
-        library.leave_incomplete(Store::Steam, "4").unwrap();
+        library.leave_incomplete(Store::Steam, "4", NOW).unwrap();
     };
     let states = [
         (

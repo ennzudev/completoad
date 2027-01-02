@@ -2,8 +2,13 @@
 
 use std::mem;
 
-use completoad_core::{i18n::TextId, library::Theme};
-use gpui::{Context, Div, FontWeight, Role, Stateful, Task, Toggled, div, prelude::*, px};
+use completoad_core::{
+    i18n::TextId,
+    library::{self, Library, Store, Theme},
+};
+use gpui::{
+    Context, Div, FontWeight, Pixels, Role, Stateful, Task, Toggled, Window, div, prelude::*, px,
+};
 
 use super::{
     Action, Home, SavedKey,
@@ -16,14 +21,35 @@ use crate::{colors::Colors, data};
 /// Where a person says who can see their games.
 pub const PRIVACY_PAGE: &str = "https://steamcommunity.com/my/edit/settings";
 
+/// A text that explains something does not go through the whole row.
+const DETAIL_WIDTH: Pixels = px(465.);
+
+/// Something that the person can turn on and off.
+#[derive(Clone, Copy)]
+pub struct Switch {
+    pub is_on: bool,
+    /// Whether it is only for now, because the library did not take it.
+    pub not_saved: bool,
+}
+
+impl Switch {
+    pub fn new(is_on: bool) -> Self {
+        Self {
+            is_on,
+            not_saved: false,
+        }
+    }
+}
+
 impl Home {
     pub(super) fn settings(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let content = div()
             .max_w(px(680.))
             .flex()
             .flex_col()
-            .gap(px(34.))
+            .gap(px(42.))
             .child(self.appearance(cx))
+            .child(self.automatic(cx))
             .child(self.stores(cx));
         div()
             .id("settings")
@@ -44,25 +70,88 @@ impl Home {
             .aria_label(title)
     }
 
-    /// Changes the colors now, and saves them even if a sync has the library.
+    /// Changes the colors now.
     pub(super) fn choose_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
         self.theme = theme;
         Colors::use_theme(theme, cx);
         cx.notify();
+        self.save(
+            move |library| library.save_theme(theme),
+            |home, not_saved| home.theme_not_saved = not_saved,
+            cx,
+        );
+    }
+
+    /// Turning it off does not end the sync that is working.
+    pub(super) fn sync_alone(&mut self, is_on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.syncs_on_its_own.is_on = is_on;
+        cx.notify();
+        self.save(
+            move |library| library.save_syncs_on_its_own(is_on),
+            |home, not_saved| home.syncs_on_its_own.not_saved = not_saved,
+            cx,
+        );
+        self.sync_if_it_is_time(window, cx);
+    }
+
+    /// While it is off, nothing asks Steam for anything, unless the person checks a new key.
+    pub(super) fn use_steam(&mut self, is_on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.uses_steam.is_on = is_on;
+        self.images
+            .update(cx, |images, cx| images.use_server(is_on, cx));
+        cx.notify();
+        self.save(
+            move |library| library.save_uses(Store::Steam, is_on),
+            |home, not_saved| home.uses_steam.not_saved = not_saved,
+            cx,
+        );
+        if !is_on {
+            self.cut_sync();
+        }
+        self.syncs_next = is_on;
+        if self.library.is_some() {
+            self.go_on(window, cx);
+        }
+    }
+
+    /// Stops saying that the games of the notice are incomplete, until there is another one. If they
+    /// could not be hidden before, it tries again with the same ones.
+    pub(super) fn hide_incomplete(&mut self, cx: &mut Context<Self>) {
+        let games = self.not_hidden.take();
+        let games = games.unwrap_or_else(|| self.incomplete.clone());
+        if self.incomplete.iter().all(|game| games.contains(game)) {
+            self.last_sync.hidden = self.last_sync.incomplete;
+        }
+        cx.notify();
+        let to_hide = games.clone();
+        self.save(
+            move |library| library.hide_incomplete(Store::Steam, &to_hide),
+            |home, not_saved| home.not_hidden = not_saved.then_some(games),
+            cx,
+        );
+    }
+
+    /// Saves something even if a sync has the library, and then says whether it could not.
+    fn save(
+        &mut self,
+        save: impl FnOnce(&mut Library) -> Result<(), library::Error> + Send + 'static,
+        then: impl FnOnce(&mut Self, bool) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let Some(folder) = self.folder.clone() else {
             return;
         };
         // In order, so the last one that the person chose is the one that stays.
-        let before = mem::replace(&mut self.saving_theme, Task::ready(()));
-        self.saving_theme = cx.spawn(async move |home, cx| {
+        let before = mem::replace(&mut self.saving, Task::ready(()));
+        self.saving = cx.spawn(async move |home, cx| {
             before.await;
-            let save = async move { data::save_theme(&folder, theme) };
+            let save = async move { data::save(&folder, save) };
             let result = cx.background_executor().spawn(save).await;
             let _ = home.update(cx, |home, cx| {
                 if let Err(error) = &result {
-                    eprintln!("Could not save the theme: {error}");
+                    eprintln!("Could not save what the person chose: {error}");
                 }
-                home.theme_not_saved = result.is_err();
+                then(home, result.is_err());
                 cx.notify();
             });
         });
@@ -83,38 +172,130 @@ impl Home {
             .rounded(px(9.))
             .bg(colors.panel)
             .children(themes.map(|theme| self.theme_button(theme, cx)));
-        let problem = self.theme_not_saved.then(|| {
+        div()
+            .child(self.section_title(TextId::SettingsAppearance))
+            .child(self.row(
+                TextId::SettingsTheme,
+                None,
+                self.not_saved("theme-problem", self.theme_not_saved, cx),
+                themes,
+                cx,
+            ))
+    }
+
+    fn automatic(&self, cx: &mut Context<Self>) -> Div {
+        let label = self.texts.get(TextId::SettingsAutoSync);
+        let switch = self.switch(self.syncs_on_its_own, Action::SwitchAutoSync, label, cx);
+        div()
+            .child(self.section_title(TextId::SettingsSync))
+            .child(self.row(
+                TextId::SettingsAutoSync,
+                Some(TextId::SettingsAutoSyncDetail),
+                self.not_saved("auto-sync-problem", self.syncs_on_its_own.not_saved, cx),
+                switch,
+                cx,
+            ))
+            .child(self.check(cx))
+    }
+
+    /// Something that the person can change: what it is at the left, and how at the right.
+    pub(super) fn row(
+        &self,
+        title: TextId,
+        detail: Option<TextId>,
+        below: impl IntoIterator<Item = impl IntoElement>,
+        control: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let colors = Colors::of(cx);
+        let detail = detail.map(|detail| {
+            div()
+                .max_w(DETAIL_WIDTH)
+                .text_size(px(14.))
+                .text_color(colors.muted)
+                .child(self.text(detail))
+        });
+        div()
+            .py(px(16.))
+            .border_b_1()
+            .border_color(colors.line)
+            .flex()
+            .items_center()
+            .gap(px(18.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.text(title)),
+                    )
+                    .children(detail)
+                    .children(below),
+            )
+            .child(control)
+    }
+
+    /// Says that what the person chose is only for now, if it is.
+    fn not_saved(
+        &self,
+        id: &'static str,
+        not_saved: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let colors = Colors::of(cx);
+        not_saved.then(|| {
             let text = self.with_bold_words(TextId::ProblemLibraryNotSaved, colors.error);
             div()
-                .id("theme-problem")
+                .id(id)
                 .role(Role::Alert)
                 .text_size(px(14.))
                 .text_color(colors.muted)
                 .child(text)
-        });
+        })
+    }
+
+    fn switch(
+        &self,
+        switch: Switch,
+        action: Action,
+        label: String,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let colors = Colors::of(cx);
+        let (id, _) = action.button();
+        let knob = div()
+            .size(px(18.))
+            .rounded(px(9.))
+            .bg(colors.background)
+            .when(switch.is_on, |knob| knob.ml(px(18.)));
         div()
-            .child(self.section_title(TextId::SettingsAppearance))
-            .child(
-                div()
-                    .py(px(16.))
-                    .border_b_1()
-                    .border_color(colors.line)
-                    .flex()
-                    .items_center()
-                    .gap(px(18.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(self.text(TextId::SettingsTheme)),
-                            )
-                            .children(problem),
-                    )
-                    .child(themes),
-            )
+            .id(id)
+            .debug_selector(|| id.to_owned())
+            .role(Role::Switch)
+            .aria_label(label)
+            .aria_toggled(if switch.is_on {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .focusable()
+            .tab_stop(true)
+            .flex_none()
+            .w(px(42.))
+            .h(px(24.))
+            .p(px(3.))
+            .rounded(px(12.))
+            .bg(if switch.is_on {
+                colors.progress
+            } else {
+                colors.muted
+            })
+            .cursor_pointer()
+            .focus_visible(|button| button.shadow(ring(colors.background, colors.text)))
+            .on_click(cx.listener(move |home, _, window, cx| home.run(action, window, cx)))
+            .child(knob)
     }
 
     fn theme_button(&self, theme: Theme, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -158,13 +339,14 @@ impl Home {
 
     fn stores(&self, cx: &mut Context<Self>) -> Div {
         let colors = Colors::of(cx);
-        let needs_public_profile = matches!(
-            self.stopped,
-            Some(Stopped {
-                trouble: Trouble::ProfilePrivate,
-                ..
-            })
-        );
+        let needs_public_profile = self.uses_steam.is_on
+            && matches!(
+                self.stopped,
+                Some(Stopped {
+                    trouble: Trouble::ProfilePrivate,
+                    ..
+                })
+            );
         let how_to_be_public = needs_public_profile.then(|| self.how_to_be_public(cx));
         let key_form = self.key_form.as_ref().map(|form| self.key_form(form, cx));
         div()
@@ -195,10 +377,11 @@ impl Home {
             )
             .child(
                 self.with_bold_words(self.about_steam(), colors.error)
-                    .max_w(px(465.))
+                    .max_w(DETAIL_WIDTH)
                     .text_size(px(14.))
                     .text_color(colors.muted),
-            );
+            )
+            .children(self.not_saved("use-steam-problem", self.uses_steam.not_saved, cx));
         let row = div()
             .flex()
             .items_center()
@@ -208,9 +391,22 @@ impl Home {
         let button = |action, cx: &mut _| self.button(action, Style::Quiet, cx);
         match self.key {
             SavedKey::Missing => row.child(button(Action::OpenConnect, cx)),
-            _ => row
-                .child(button(Action::ChangeKey, cx))
-                .child(button(Action::Sync, cx)),
+            _ => {
+                let store = self.texts.get(TextId::StoreSteam);
+                let sync = if self.uses_steam.is_on {
+                    let store = store.clone();
+                    button(Action::Sync, cx)
+                        .aria_label(self.texts.get(TextId::StoreSync { store }))
+                        .into_any_element()
+                } else {
+                    // The space stays.
+                    div().into_any_element()
+                };
+                let label = self.texts.get(TextId::StoreUse { store });
+                row.child(button(Action::ChangeKey, cx))
+                    .child(sync)
+                    .child(self.switch(self.uses_steam, Action::SwitchSteam, label, cx))
+            }
         }
     }
 
@@ -225,7 +421,7 @@ impl Home {
             .id("key-problem")
             .mt(px(6.))
             .min_h(px(21.))
-            .max_w(px(465.))
+            .max_w(DETAIL_WIDTH)
             .text_size(px(14.))
             .font_weight(FontWeight::MEDIUM);
         let below = if form.checking {

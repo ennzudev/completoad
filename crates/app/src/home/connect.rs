@@ -123,15 +123,15 @@ impl Home {
                 return;
             }
         };
-        let Some(library) = self.library.take() else {
+        if !self.can_have_library() {
             return;
-        };
+        }
         let checking = Connect {
             checking: true,
             ..Connect::new(back)
         };
         self.show(Screen::Connect(checking), window, cx);
-        self.check_key(library, key, profile, window, cx);
+        self.check_key(key, profile, window, cx);
     }
 
     /// Lets the person write only while nobody is checking what they wrote, and puts the cursor in
@@ -188,6 +188,7 @@ impl Home {
             )
             .child(div().flex_1())
             .child(note(TextId::ConnectNoteKey))
+            .child(note(TextId::ConnectNoteAuto))
             .child(note(TextId::ConnectNoteData));
 
         let open_page = div()

@@ -385,7 +385,10 @@ fn a_new_game_is_there_until_the_sync_saves_it_or_forgets_it() {
     };
     folder.start(&pond());
     assert_eq!(note(&folder), Some(Note::NotBroughtIn), "it waits");
-    folder.library.leave_incomplete(Store::Steam, "10").unwrap();
+    folder
+        .library
+        .leave_incomplete(Store::Steam, "10", NOW)
+        .unwrap();
     assert_eq!(note(&folder), Some(Note::NotBroughtIn));
     folder.start(&pond());
     assert_eq!(note(&folder), Some(Note::NotBroughtIn), "it waits again");
@@ -413,7 +416,10 @@ fn a_new_game_is_there_until_the_sync_saves_it_or_forgets_it() {
     folder.sync(&[pending("a")]);
     folder.start(&pond());
     assert_eq!(folder.detail().note, None);
-    folder.library.leave_incomplete(Store::Steam, "10").unwrap();
+    folder
+        .library
+        .leave_incomplete(Store::Steam, "10", NOW)
+        .unwrap();
     assert_eq!(folder.detail().note, Some(Note::NotUpdated));
     assert_eq!(folder.detail().progress(), Some((0, 1)));
 }

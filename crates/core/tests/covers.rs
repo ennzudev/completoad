@@ -4,27 +4,44 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Mutex,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use completoad_core::{
-    covers::{Covers, Download, Kind, Picture},
-    library::Store,
+    covers::{Covers, Download, Downloaded, Kind, Picture},
+    library::{Store, Timestamp},
 };
 use tempfile::TempDir;
 
 /// Has one image, or none, and remembers what it was asked for.
-#[derive(Default)]
 struct FakeServer {
-    image: Option<Vec<u8>>,
+    answer: Downloaded,
     asked: Mutex<Vec<String>>,
+    /// The date of the last question.
+    since: Mutex<Option<Timestamp>>,
+}
+
+impl Default for FakeServer {
+    fn default() -> Self {
+        Self::that_says(Downloaded::Nothing)
+    }
 }
 
 impl FakeServer {
     fn with(image: &[u8]) -> Self {
+        Self::that_says(Downloaded::Image(image.to_owned()))
+    }
+
+    fn that_says(answer: Downloaded) -> Self {
         Self {
-            image: Some(image.to_owned()),
-            ..Self::default()
+            answer,
+            asked: Mutex::default(),
+            since: Mutex::default(),
         }
+    }
+
+    fn since(&self) -> Option<Timestamp> {
+        *self.since.lock().unwrap()
     }
 
     fn asked(&self) -> Vec<String> {
@@ -33,9 +50,10 @@ impl FakeServer {
 }
 
 impl Download for FakeServer {
-    fn download(&self, picture: &Picture) -> Option<Vec<u8>> {
+    fn download(&self, picture: &Picture, since: Option<Timestamp>) -> Downloaded {
         self.asked.lock().unwrap().push(picture.path.clone());
-        self.image.clone()
+        *self.since.lock().unwrap() = since;
+        self.answer.clone()
     }
 }
 
@@ -381,4 +399,117 @@ fn a_strange_path_stays_inside_of_the_folder() {
     }
     let above = |path: &Path| fs::read_dir(path).unwrap().count();
     assert_eq!(above(folder.0.path()), 1, "only the folder of the covers");
+}
+
+/// The same as `OLD`, after something in the page of the game changed.
+const OLD_AGAIN: &str = "steam/apps/10/library_600x900.jpg?t=2";
+
+/// When the image before was downloaded.
+const SAVED_AT: u64 = 1_700_000_000;
+const A_DAY_BEFORE: Timestamp = Timestamp(1_700_000_000 - 24 * 60 * 60);
+
+fn saved_at(folder: &Folder, name: &str) -> SystemTime {
+    let file = fs::metadata(folder.path().join(name)).unwrap();
+    file.modified().unwrap()
+}
+
+/// Saves an image as if it was downloaded long ago, and gives the name of its file.
+fn bring_long_ago(folder: &Folder, picture: &Picture, image: &[u8]) -> String {
+    let before = folder.files();
+    bring(&folder.open(), picture, image);
+    let mut files = folder.files().into_iter();
+    let name = files.find(|name| !before.contains(name)).unwrap();
+    let file = fs::File::options()
+        .write(true)
+        .open(folder.path().join(&name))
+        .unwrap();
+    let long_ago = UNIX_EPOCH + Duration::from_secs(SAVED_AT);
+    file.set_modified(long_ago).unwrap();
+    name
+}
+
+#[test]
+fn a_cover_that_only_has_another_mark_does_not_arrive_again() {
+    for picture in [cover, large] {
+        let folder = Folder::new();
+        let covers = folder.open();
+        let image = jpeg(b"cover");
+        let old = bring_long_ago(&folder, &picture(OLD), &image);
+        let date = saved_at(&folder, &old);
+
+        let server = FakeServer::that_says(Downloaded::NotChanged);
+        let brought = covers.download(&picture(OLD_AGAIN), &server, open).unwrap();
+        assert_eq!(server.since(), Some(A_DAY_BEFORE));
+        assert!(brought.not_saved.is_none());
+        assert_eq!(brought.image, image);
+        let new = old.replace("_t_1", "_t_2");
+        assert_eq!(folder.files(), [&*new], "only with its new name");
+        assert_eq!(fs::read(folder.path().join(&new)).unwrap(), image);
+        assert_eq!(saved_at(&folder, &new), date);
+        let saved = covers.read(&picture(OLD_AGAIN), open).unwrap();
+        assert!(saved.is_current);
+    }
+}
+
+#[test]
+fn a_cover_with_another_mark_that_did_change_arrives() {
+    let folder = Folder::new();
+    let covers = folder.open();
+    let (old, new) = (jpeg(b"old"), jpeg(b"new"));
+    let name = bring_long_ago(&folder, &cover(OLD), &old);
+
+    let server = FakeServer::default();
+    assert!(covers.download(&cover(OLD_AGAIN), &server, open).is_none());
+    assert_eq!(server.since(), Some(A_DAY_BEFORE));
+    assert_eq!(folder.files(), [name]);
+    assert_eq!(read(&covers, OLD_AGAIN), Some((old, false)));
+
+    let server = FakeServer::with(&new);
+    let brought = covers.download(&cover(OLD_AGAIN), &server, open).unwrap();
+    assert_eq!(server.since(), Some(A_DAY_BEFORE));
+    assert_eq!(brought.image, new);
+    assert_eq!(folder.files().len(), 1);
+    assert_eq!(read(&covers, OLD_AGAIN), Some((new, true)));
+}
+
+#[test]
+fn an_image_is_asked_for_whole_if_there_is_not_the_same_one() {
+    let image = jpeg(b"new");
+    let asks = |folder: &Folder, picture: &Picture| {
+        let server = FakeServer::with(&image);
+        let brought = folder.open().download(picture, &server, open);
+        assert!(brought.is_some());
+        server.since()
+    };
+    let folder = Folder::new();
+    assert_eq!(asks(&folder, &cover(OLD)), None, "there is nothing");
+    assert_eq!(asks(&folder, &cover(NEW)), None, "it is another image");
+    assert_eq!(asks(&folder, &large(OLD_AGAIN)), None, "the other is small");
+    // A name that begins in the same way.
+    let longer = "steam/apps/10/library_600x900.jpg.png?t=3";
+    asks(&folder, &cover(longer));
+    assert_eq!(asks(&folder, &cover(OLD)), None);
+    asks(&folder, &icon("apps/10/a.jpg?t=1"));
+    assert_eq!(asks(&folder, &icon("apps/10/a.jpg?t=2")), None);
+
+    // The one before is broken.
+    for (reason, broken) in broken_images() {
+        let folder = Folder::new();
+        let name = bring_long_ago(&folder, &cover(OLD), &image);
+        fs::write(folder.path().join(name), broken).unwrap();
+        assert_eq!(asks(&folder, &cover(OLD_AGAIN)), None, "{reason}");
+        assert_eq!(folder.files().len(), 1, "{reason}");
+    }
+}
+
+#[test]
+fn a_server_that_says_that_nothing_changed_without_being_asked_has_no_image() {
+    let folder = Folder::new();
+    let covers = folder.open();
+    let server = FakeServer::that_says(Downloaded::NotChanged);
+    assert!(covers.download(&cover(OLD), &server, open).is_none());
+    bring(&covers, &cover(OLD), &jpeg(b"old"));
+    let files = folder.files();
+    assert!(covers.download(&cover(NEW), &server, open).is_none());
+    assert_eq!(folder.files(), files);
 }

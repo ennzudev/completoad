@@ -7,10 +7,11 @@ use completoad_core::steam::Progress;
 use super::{super::sync::Event, *};
 
 impl App {
-    /// The window as it is while a sync works. The work itself does not exist.
+    /// The window as it is while the first sync works. The work itself does not exist.
     pub fn start_syncing(&mut self, done: u32, total: u32) {
         self.home.update(&mut self.cx, |home, cx| {
             home.library = None;
+            home.last_sync.checked_at = None;
             home.stopped = None;
             home.syncing = Some(Syncing::default());
             let progress = Progress {
@@ -55,6 +56,7 @@ fn while_it_works_it_says_how_far_it_is(cx: &mut TestAppContext) {
 fn before_the_list_it_does_not_say_how_many_there_are(cx: &mut TestAppContext) {
     let mut app = App::connected(cx);
     app.home.update(&mut app.cx, |home, cx| {
+        home.last_sync.checked_at = None;
         home.syncing = Some(Syncing::default());
         cx.notify();
     });
@@ -172,49 +174,66 @@ fn it_continues_with_the_games_that_are_left(cx: &mut TestAppContext) {
     assert!(!calls.contains(&"GetOwnedGames".to_owned()), "{calls:?}");
 }
 
-/// The first game arrives and Steam stops with the second one.
+/// The first game arrives and Steam stops with the ones after it.
 #[gpui::test]
 fn an_error_halfway_leaves_the_rest_for_later(cx: &mut TestAppContext) {
-    const CALL: &str = "GetGameAchievements 2";
-    const PLAYER: &str = "GetPlayerAchievements 2";
+    let call = |id: u32| format!("GetGameAchievements {id}");
+    let broken = 2..=7;
     let mut app = App::connected(cx);
-    let one_left = "1 of 2 games to go";
+    let left = "6 of 7 games to go";
+    let games = [
+        (1, "Lily Pads", 60),
+        (2, "Pond Racer", 5),
+        (3, "Reeds", 1),
+        (4, "Newt", 1),
+        (5, "Heron", 1),
+        (6, "Dragonfly", 1),
+        (7, "Mud", 1),
+    ];
+    app.steam.owns(&games);
 
     // One that does not say how many are left starts again from the menu.
-    app.steam.answer(PLAYER, 403, None, "{}");
+    for id in broken.clone() {
+        let player = format!("GetPlayerAchievements {id}");
+        app.steam.answer(&player, 403, None, "{}");
+    }
+    app.steam.plays();
     app.click("menu-sync");
     app.sees(&["Your profile is private"]);
     app.sees(&BOTH_GAMES);
-    app.steam.calls();
 
-    type Break = fn(&FakeSteam);
-    // The last one is how many times it asks before it stops.
-    let errors: [(&str, Break, usize); 4] = [
+    type Break = fn(&FakeSteam, &str);
+    // The last one is what it asks for before it stops again. Without an answer, it asks twice for
+    // each game, and it stops after three games.
+    let errors: [(&str, Break, &[u32]); 4] = [
         (
             "The connection to Steam was lost.",
-            |steam| steam.fail(CALL, Failure::Offline),
-            1,
+            |steam, call| steam.fail(call, Failure::Offline),
+            &[2],
         ),
         (
             "Steam is not responding properly.",
-            |steam| steam.answer(CALL, 500, None, ""),
-            2,
+            |steam, call| steam.answer(call, 500, None, ""),
+            &[5, 5, 6, 6, 7, 7],
         ),
         (
             "Steam is not responding properly.",
-            |steam| steam.fail(CALL, Failure::NoAnswer),
-            2,
+            |steam, call| steam.fail(call, Failure::NoAnswer),
+            &[5, 5, 6, 6, 7, 7],
         ),
         (
             "Steam asked to wait. Continue in a few minutes.",
-            |steam| steam.answer(CALL, 200, Some(84), ""),
-            0,
+            |steam, call| steam.answer(call, 200, Some(84), ""),
+            &[],
         ),
     ];
-    for (detail, break_steam, attempts) in errors {
-        break_steam(&app.steam);
+    for (detail, break_steam, asked) in errors {
+        for id in broken.clone() {
+            break_steam(&app.steam, &call(id));
+        }
+        app.steam.plays();
         app.click("menu-sync");
-        app.sees(&[one_left, detail]);
+        app.sees(&[left, detail]);
         app.sees(&BOTH_GAMES);
         assert_eq!(
             app.buttons(),
@@ -223,19 +242,24 @@ fn an_error_halfway_leaves_the_rest_for_later(cx: &mut TestAppContext) {
 
         app.steam.calls();
         app.click("notice-button");
-        app.sees(&[one_left, detail]);
+        app.sees(&[left, detail]);
         let calls = app.steam.calls();
-        assert!(calls.iter().all(|call| call == CALL), "{calls:?}");
-        if attempts > 0 {
-            assert_eq!(calls.len(), attempts, "it continues where it was");
+        if asked.is_empty() {
+            assert!(calls.iter().all(|asked| *asked == call(2)), "{calls:?}");
+        } else {
+            let asked: Vec<_> = asked.iter().map(|id| call(*id)).collect();
+            assert_eq!(calls, asked, "it continues where it was");
         }
     }
 
     app.steam.calls();
-    app.steam.answer(CALL, 200, Some(42), "");
+    for id in broken.clone() {
+        app.steam.answer(&call(id), 200, Some(42), "");
+    }
     app.click("notice-button");
-    assert_eq!(app.steam.calls(), [CALL], "it continues where it was");
-    app.does_not_see(&[one_left]);
+    let all: Vec<_> = broken.map(call).collect();
+    assert_eq!(app.steam.calls(), all, "it continues where it was");
+    app.does_not_see(&[left]);
 }
 
 /// An earlier import has the first game left, and Steam fails before it gives the new list, which
@@ -322,7 +346,7 @@ fn the_shelf_stays_where_the_person_left_it(cx: &mut TestAppContext) {
     app.click("menu-settings");
     // The two games of the fake Steam go before all of them.
     app.click("menu-sync");
-    app.sees(&["Stores", "Connected."]);
+    app.sees(&["Stores", "Last sync: now"]);
     app.click("menu-shelf");
     let (now, still_hidden) = first_row(&app);
     assert!(now.contains(&seen[0]), "{seen:?} {now:?}");

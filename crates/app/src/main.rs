@@ -15,10 +15,15 @@ mod shelf;
 mod text_field;
 mod title_bar;
 
-use std::{sync::Arc, thread};
+use std::{
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use completoad_core::{
     i18n::{TextId, Texts},
+    library::Timestamp,
+    moment::TimeZone,
     steam::Http,
 };
 use gpui::{
@@ -27,7 +32,7 @@ use gpui::{
 };
 
 use colors::Colors;
-use home::{Connection, Home};
+use home::{Connection, Cut, Home};
 
 fn main() {
     gpui_platform::application().run(open_home);
@@ -51,7 +56,9 @@ fn open_home(cx: &mut App) {
     let connection = Connection {
         transport: http.clone(),
         covers: http,
-        sleep: thread::sleep,
+        sleep: Cut::sleep,
+        now,
+        zone: TimeZone::system,
         credential: data::credential(folder.as_deref()),
     };
     let window_size = size(px(960.), px(640.));
@@ -92,6 +99,11 @@ fn open_home(cx: &mut App) {
     })
     .detach();
     cx.activate(true);
+}
+
+fn now() -> Timestamp {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    Timestamp(now.map_or(0, |now| now.as_secs().cast_signed()))
 }
 
 /// `COMPLETOAD_LANG` replaces the language of the system, to preview a translation.

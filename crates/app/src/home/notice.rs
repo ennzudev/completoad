@@ -2,7 +2,8 @@
 
 use completoad_core::{
     i18n::{TextId, Time},
-    library, steam,
+    library::{self, SyncState},
+    steam,
 };
 
 use super::{Action, Home, SavedKey, sync::Syncing};
@@ -64,6 +65,9 @@ pub struct Stopped {
     /// arrive: the ones that are left are from an earlier sync, and continuing with them would not
     /// bring what has changed since then.
     pub left: u32,
+    /// Whether a check of the whole library did not get its list. Trying again has to check it,
+    /// unless there is one halfway: that one continues.
+    pub is_check: bool,
 }
 
 /// What the menu says above its last buttons.
@@ -127,7 +131,20 @@ impl Notice {
         }
     }
 
-    fn stopped(Stopped { trouble, left }: Stopped, total: u32) -> Self {
+    /// `tries_alone` is whether the app is going to sync again without anyone asking.
+    fn stopped(stopped: Stopped, last_sync: &SyncState, tries_alone: bool) -> Self {
+        let Stopped {
+            trouble,
+            left,
+            is_check,
+        } = stopped;
+        let total = last_sync.total;
+        // Not when it stopped but now, because one that was cut later also leaves it halfway.
+        let again = if is_check && !last_sync.checking {
+            Action::Check
+        } else {
+            Action::Sync
+        };
         let games_left = |detail| {
             let title = TextId::NoticeLeftTitle { left, total };
             Self::new(Icon::Pause, title, detail)
@@ -140,14 +157,18 @@ impl Notice {
             Trouble::Offline => Self::new(
                 Icon::Offline,
                 TextId::NoticeOfflineTitle,
-                TextId::NoticeOffline,
+                if tries_alone {
+                    TextId::NoticeOfflineAuto
+                } else {
+                    TextId::NoticeOffline
+                },
             ),
             Trouble::SteamDown | Trouble::Busy => Self::new(
                 Icon::Pause,
                 TextId::NoticeSteamDownTitle,
                 TextId::NoticeOffline,
             )
-            .with_button(TextId::ButtonRetry, Action::Sync),
+            .with_button(TextId::ButtonRetry, again),
             Trouble::KeyRejected => {
                 Self::error(TextId::NoticeKeyRejectedTitle, TextId::NoticeKeyRejected)
                     .with_button(TextId::ButtonChangeKey, Action::ChangeKey)
@@ -170,7 +191,7 @@ impl Notice {
             )
             .with_button(TextId::ButtonContinue, Action::Continue),
             Trouble::NotSaved => Self::error(TextId::NoticeNotSavedTitle, TextId::NoticeNotSaved)
-                .with_button(TextId::ButtonRetry, Action::Sync),
+                .with_button(TextId::ButtonRetry, again),
         }
     }
 }
@@ -178,8 +199,19 @@ impl Notice {
 impl Home {
     /// The most important thing to tell, if there is any.
     pub(super) fn notice(&self) -> Option<Notice> {
+        if !self.uses_steam.is_on {
+            return None;
+        }
         if let Some(syncing) = &self.syncing {
-            return Some(Notice::syncing(syncing));
+            // Until there is a list, what stopped the one before still counts.
+            let has_news = self.stopped.is_none() || syncing.progress.is_some();
+            if self.last_sync.checked_at.is_none() && has_news {
+                return Some(Notice::syncing(syncing));
+            }
+            // One that nobody asked for leaves what the menu says until it ends.
+            if !syncing.is_on_its_own {
+                return None;
+            }
         }
         match self.key {
             // The buttons of the others need a key.
@@ -193,18 +225,26 @@ impl Home {
             }
             SavedKey::Ready(_) => {}
         }
-        let total = self.last_sync.total;
         if let Some(stopped) = self.stopped {
-            return Some(Notice::stopped(stopped, total));
+            let tries_alone = self.syncs_on_its_own.is_on;
+            return Some(Notice::stopped(stopped, &self.last_sync, tries_alone));
         }
-        let left = self.last_sync.left;
+        let SyncState { left, total, .. } = self.last_sync;
         if left > 0 {
+            let is_about_to = self.syncs_on_its_own.is_on || self.library.is_none();
+            if self.brings_the_rest && is_about_to {
+                return None;
+            }
             let title = TextId::NoticeLeftTitle { left, total };
             let notice = Notice::new(Icon::Pause, title, TextId::NoticeLeftReopen);
             return Some(notice.with_button(TextId::ButtonContinue, Action::Continue));
         }
+        if self.not_hidden.is_some() {
+            let notice = Notice::error(TextId::NoticeNotSavedTitle, TextId::NoticeNotSaved);
+            return Some(notice.with_button(TextId::ButtonRetry, Action::Hide));
+        }
         let count = self.last_sync.incomplete;
-        if count > 0 && !self.incomplete_hidden {
+        if count > self.last_sync.hidden {
             let title = TextId::NoticeIncompleteTitle { count };
             let notice = Notice::new(Icon::Pause, title, TextId::NoticeIncomplete);
             return Some(Notice {
@@ -217,6 +257,9 @@ impl Home {
 
     /// What Settings says about Steam.
     pub(super) fn about_steam(&self) -> TextId {
+        if !self.uses_steam.is_on && !matches!(self.key, SavedKey::Missing) {
+            return TextId::StoreOff;
+        }
         if let Some(syncing) = &self.syncing {
             return match &syncing.pause {
                 Some(pause) => TextId::ImportPause {
@@ -230,11 +273,15 @@ impl Home {
             SavedKey::Unreadable => return TextId::ProblemKeyUnreadable,
             SavedKey::Reading | SavedKey::Ready(_) => {}
         }
-        if let Some(Stopped { trouble, left }) = self.stopped {
+        if let Some(Stopped { trouble, left, .. }) = self.stopped {
             return trouble.text(left);
         }
         match (self.last_sync.left, self.last_sync.incomplete) {
-            (0, 0) => TextId::StoreConnected,
+            (0, 0) => match self.last_synced() {
+                Some(ago) => TextId::StoreLastSync { ago },
+                // The app that synced did not save when.
+                None => TextId::StoreConnected,
+            },
             (0, count) => TextId::GamesIncomplete { count },
             (count, _) => TextId::GamesLeft { count },
         }

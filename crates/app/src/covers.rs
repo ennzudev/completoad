@@ -7,11 +7,17 @@ pub mod tests;
 use std::{
     collections::{HashMap, HashSet},
     io::Cursor,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
-use completoad_core::covers::{Covers, Download, Picture};
+use completoad_core::{
+    covers::{Covers, Download, Downloaded, Picture},
+    library::Timestamp,
+};
 use gpui::{App, Context, ImageFrame, RenderImage, Size, Task, Window, prelude::*};
 use image::{ImageReader, Limits, imageops::FilterType};
 
@@ -39,6 +45,8 @@ pub enum Place {
 
 pub struct CoverImages {
     server: Arc<dyn Download>,
+    /// Whether the server can be asked for anything.
+    uses_server: Arc<AtomicBool>,
     /// `None` until the library opens.
     folder: Option<Arc<Covers>>,
     /// What each place asked for.
@@ -76,10 +84,33 @@ pub enum Shown {
     Nothing,
 }
 
+/// Every download goes through here, also the ones that were waiting for their turn when the person
+/// turned the server off.
+struct WhileItIsUsed {
+    server: Arc<dyn Download>,
+    is_used: Arc<AtomicBool>,
+}
+
+impl Download for WhileItIsUsed {
+    fn download(&self, picture: &Picture, since: Option<Timestamp>) -> Downloaded {
+        if self.is_used.load(Ordering::Relaxed) {
+            self.server.download(picture, since)
+        } else {
+            Downloaded::Nothing
+        }
+    }
+}
+
 impl CoverImages {
     pub fn new(server: Arc<dyn Download>) -> Self {
+        let uses_server = Arc::new(AtomicBool::new(true));
+        let server = Arc::new(WhileItIsUsed {
+            server,
+            is_used: uses_server.clone(),
+        });
         Self {
             server,
+            uses_server,
             folder: None,
             asked: Default::default(),
             wanted: Vec::new(),
@@ -91,6 +122,15 @@ impl CoverImages {
 
     pub fn open(&mut self, folder: Arc<Covers>) {
         self.folder = Some(folder);
+    }
+
+    /// Without the server, what is in the folder is all there is. With it again, what was missing
+    /// is asked for.
+    pub fn use_server(&mut self, uses_server: bool, cx: &mut Context<Self>) {
+        self.uses_server.store(uses_server, Ordering::Relaxed);
+        if uses_server {
+            self.try_again(cx);
+        }
     }
 
     /// Lets the ones that failed be asked for again.

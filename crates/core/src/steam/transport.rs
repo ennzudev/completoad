@@ -10,6 +10,7 @@ use ureq::{
 };
 
 use super::Key;
+use crate::{covers::Downloaded, library::Timestamp};
 
 const SERVER: &str = "https://api.steampowered.com";
 
@@ -80,15 +81,25 @@ impl Http {
         Self::with(config().middleware(instead_of_the_network))
     }
 
-    /// A file that anyone can download, or `None` if it does not arrive whole or is larger than
-    /// `limit`. It goes without the key.
-    pub(crate) fn file(&self, address: &str, limit: u64) -> Option<Vec<u8>> {
-        let mut response = self.agent.get(address).call().ok()?;
-        if response.status() != 200 {
-            return None;
+    /// Asks for a file that anyone can download, or only for one that changed after a date. One
+    /// that is larger than `limit` does not arrive. It goes without the key.
+    pub(crate) fn file(&self, address: &str, since: Option<Timestamp>, limit: u64) -> Downloaded {
+        let mut call = self.agent.get(address);
+        if let Some(since) = since.and_then(http_date) {
+            call = call.header("if-modified-since", since);
         }
-        let body = response.body_mut().with_config();
-        body.limit(limit).read_to_vec().ok()
+        let Ok(mut response) = call.call() else {
+            return Downloaded::Nothing;
+        };
+        match response.status().as_u16() {
+            200 => {
+                let body = response.body_mut().with_config();
+                let file = body.limit(limit).read_to_vec();
+                file.map_or(Downloaded::Nothing, Downloaded::Image)
+            }
+            304 if since.is_some() => Downloaded::NotChanged,
+            _ => Downloaded::Nothing,
+        }
     }
 }
 
@@ -139,6 +150,13 @@ impl Transport for Http {
             body,
         })
     }
+}
+
+/// A date as a header says it, such as `Sun, 06 Nov 1994 08:49:37 GMT`.
+fn http_date(at: Timestamp) -> Option<String> {
+    let at = jiff::Timestamp::from_second(at.0).ok()?;
+    let printer = jiff::fmt::rfc2822::DateTimePrinter::new();
+    printer.timestamp_to_rfc9110_string(&at).ok()
 }
 
 fn number<T: FromStr>(headers: &HeaderMap, name: &str) -> Option<T> {

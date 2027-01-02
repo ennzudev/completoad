@@ -10,7 +10,7 @@ use completoad_core::{
 };
 use gpui::{Context, Focusable, Window, prelude::*};
 
-use super::{Action, Home, Screen, connect::Connect, notice::Trouble};
+use super::{Action, Cut, Home, Screen, connect::Connect, notice::Trouble};
 
 /// The key that the password store of the system has.
 pub enum SavedKey {
@@ -54,15 +54,25 @@ impl Refused {
 }
 
 impl Home {
-    /// Asks the system for the key, and then starts to sync if that is what the person wanted.
-    pub(super) fn read_key(&mut self, then_sync: bool, window: &Window, cx: &mut Context<Self>) {
+    /// Asks the system for the key, and then starts to sync: what the person asked for, or what the
+    /// app does each time that it opens.
+    pub(super) fn read_key(
+        &mut self,
+        asked: Option<Action>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let reading = cx.read_credentials(&self.connection.credential);
         self.work = cx.spawn_in(window, async move |home, cx| {
             let found = reading.await;
             let _ = home.update_in(cx, |home, window, cx| {
                 home.found_key(found, cx);
-                if then_sync && matches!(home.key, SavedKey::Ready(_)) {
-                    home.sync(Action::Sync, window, cx);
+                match asked {
+                    // It would read the key again.
+                    Some(_) if !matches!(home.key, SavedKey::Ready(_)) => {}
+                    Some(action) => home.sync(action, window, cx),
+                    None if home.syncs_on_its_own.is_on => home.sync_on_its_own(window, cx),
+                    None => {}
                 }
             });
         });
@@ -163,27 +173,33 @@ impl Home {
         let Some(profile) = profile.and_then(|link| Profile::parse(&link)) else {
             return;
         };
-        let Some(library) = self.library.take() else {
+        if !self.can_have_library() {
             return;
-        };
+        }
         let form = KeyForm {
             checking: true,
             problem: None,
         };
         self.show_key_form(form, window, cx);
-        self.check_key(library, key, profile, window, cx);
+        self.check_key(key, profile, window, cx);
     }
 
     /// Asks Steam for the account of a profile with a new key, saves the key and starts to bring
     /// the games. If it fails before it saves the key, everything stays as it was.
+    ///
+    /// A sync that has the library ends first. The new one brings what it did not.
     pub(super) fn check_key(
         &mut self,
-        library: Library,
         key: Key,
         profile: Profile,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(library) = self.library.take() else {
+            self.key_to_check = Some((key, profile));
+            self.cut_sync();
+            return;
+        };
         let key = Arc::new(key);
         let connection = self.connection.clone();
         let credential = connection.credential.clone();
@@ -191,7 +207,7 @@ impl Home {
         let find = cx.background_spawn({
             let key = key.clone();
             async move {
-                let wait = |wait: Wait| (connection.sleep)(wait.duration());
+                let wait = |wait: Wait| (connection.sleep)(&Cut::default(), wait.duration());
                 let steam = Steam::new(&*connection.transport, &key, tag, &wait);
                 let account = steam.find_account(&library, &profile);
                 (library, account)
@@ -245,6 +261,9 @@ impl Home {
         if matches!(self.screen, Screen::Connect(_)) {
             self.show(Screen::Shelf, window, cx);
         }
+        // Whatever it was, it was with the other key.
+        self.stopped = None;
+        self.syncs_next = false;
         self.sync(Action::Sync, window, cx);
     }
 
@@ -260,6 +279,7 @@ impl Home {
             };
             self.show_key_form(form, window, cx);
         }
+        self.go_on(window, cx);
     }
 }
 

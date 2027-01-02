@@ -20,7 +20,7 @@ use crate::{
     brand::{self, Icon},
     colors::Colors,
     covers::{Place, Shown},
-    home::{MENU_WIDTH, Style, accessible, around, button, cup, ring, section_title},
+    home::{MENU_WIDTH, Style, accessible, around, button, cup, keep_focus, ring, section_title},
     scrollbar::scrollbar,
     shelf::{no_cover, progress_bar},
     title_bar,
@@ -227,14 +227,15 @@ impl DetailView {
         let progress = progress.filter(|_| note != Some(Note::NotBroughtIn));
         let has_progress = progress.is_some();
         let progress = progress.map(|(unlocked, total)| {
-            let bar = progress_bar(unlocked as f32 / total as f32, colors.line, colors.progress);
+            let done = unlocked as f32 / total as f32;
+            let bar = progress_bar(done, px(6.), colors.line, colors.progress);
             div()
                 .flex()
                 .items_center()
                 .gap(px(12.))
                 .mt(px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(bar.w(px(220.)).h(px(6.)).rounded(px(3.)))
+                .child(bar.w(px(220.)))
                 .child(self.text(TextId::GameProgress { unlocked, total }))
         });
         let completed = detail.and_then(|detail| detail.completed);
@@ -411,9 +412,11 @@ impl DetailView {
     ) -> Stateful<Div> {
         let is_on = self.takes_focus(&stop);
         let label = self.texts.get(label);
-        let button = button(id, label, Style::Main, is_on, &Colors::of(cx));
+        let colors = Colors::of(cx);
+        let button = button(id, label, Style::Main, is_on, &colors);
         match self.handles.get(&stop) {
             Some(handle) if is_on => button.track_focus(handle),
+            Some(handle) if self.keeps_focus => keep_focus(button.track_focus(handle), &colors),
             _ => button,
         }
     }

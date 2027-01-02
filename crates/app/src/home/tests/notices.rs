@@ -5,7 +5,13 @@ use completoad_core::{
     steam,
 };
 
-use super::{super::sync::Done, *};
+use super::{
+    super::{
+        notice::{Stopped, Trouble},
+        sync::Done,
+    },
+    *,
+};
 
 const TAGS: [&str; 2] = ["es", "en"];
 
@@ -45,15 +51,17 @@ impl App {
         app
     }
 
+    /// Someone plays, and the sync that looks for what is new finds a problem.
     fn sync_with(&mut self, break_steam: impl Fn(&FakeSteam)) {
+        self.steam.plays();
         break_steam(&self.steam);
         self.click("menu-sync");
         self.steam.calls();
     }
 
     /// A sync that ended with an error that the fake Steam does not give.
-    fn stop_with(&mut self, error: steam::Error, has_list: bool) {
-        self.home.update(&mut self.cx, |home, cx| {
+    pub(super) fn stop_with(&mut self, error: steam::Error, has_list: bool) {
+        self.home.update_in(&mut self.cx, |home, window, cx| {
             let library = home.library.take().unwrap();
             let done = Done {
                 contents: Contents::read(&library).ok(),
@@ -61,17 +69,26 @@ impl App {
                 has_list,
                 result: Err(error),
             };
-            home.finish_sync(done, cx);
+            home.finish_sync(done, window, cx);
         });
     }
 
     /// Opens the app again with the same folder. What was only in memory is no longer there.
-    fn open_again(&mut self) {
+    pub(super) fn open_again(&mut self) {
         let language = (self.home).read_with(&self.cx, |home, _| home.texts.tag().to_owned());
         let folder = self.folder.path().to_owned();
         let library = data::open_library(Some(&folder));
         let steam = self.steam.clone();
+        close(&mut self.cx);
         (self.home, self.cx) = open_in(&language, &mut self.cx, library, Some(folder), steam);
+    }
+
+    /// From now on, nothing that the person chooses is saved. It gives the folder that works.
+    pub(super) fn cannot_save(&mut self) -> Option<PathBuf> {
+        let nowhere = Some(PathBuf::from("a folder that is not there"));
+        self.home.update(&mut self.cx, |home, _| {
+            std::mem::replace(&mut home.folder, nowhere)
+        })
     }
 
     fn unlist_the_second_game(&mut self) {
@@ -85,6 +102,23 @@ impl App {
 }
 
 const SECOND: &str = "GetGameAchievements 2";
+
+impl FakeSteam {
+    /// The account has two games more, and each one after the first has a problem. With three in a
+    /// row, it is not about a game.
+    fn breaks_three(&self, break_call: impl Fn(&Self, &str)) {
+        let games = [
+            (1, "Lily Pads"),
+            (2, "Pond Racer"),
+            (3, "Reeds"),
+            (4, "Newt"),
+        ];
+        self.owns(&games.map(|(id, name)| (id, name, 90)));
+        for id in 2..=4 {
+            break_call(self, &format!("GetGameAchievements {id}"));
+        }
+    }
+}
 
 fn situations() -> Vec<Situation> {
     const CONTINUE: [&str; 2] = ["Continuar", "Continue"];
@@ -102,8 +136,12 @@ fn situations() -> Vec<Situation> {
         ],
     };
     const DOWN_HALFWAY: Situation = Situation {
-        happen: |app| app.sync_with(|steam| steam.answer(SECOND, 500, None, "")),
-        title: ONE_LEFT,
+        happen: |app| {
+            app.sync_with(|steam| {
+                steam.breaks_three(|steam, call| steam.answer(call, 500, None, ""));
+            });
+        },
+        title: ["Faltan 3 de 4 juegos", "3 of 4 games to go"],
         detail: [
             "Steam no está respondiendo bien.",
             "Steam is not responding properly.",
@@ -111,8 +149,8 @@ fn situations() -> Vec<Situation> {
         button: CONTINUE,
         goes: Goes::Continue,
         settings: [
-            "Steam no está respondiendo bien. Falta 1 juego; espera unos minutos y continúa.",
-            "Steam is not responding properly. 1 game to go; wait a few minutes and continue.",
+            "Steam no está respondiendo bien. Faltan 3 juegos; espera unos minutos y continúa.",
+            "Steam is not responding properly. 3 games to go; wait a few minutes and continue.",
         ],
     };
     vec![
@@ -160,7 +198,11 @@ fn situations() -> Vec<Situation> {
         },
         DOWN_HALFWAY,
         Situation {
-            happen: |app| app.sync_with(|steam| steam.fail(SECOND, Failure::NoAnswer)),
+            happen: |app| {
+                app.sync_with(|steam| {
+                    steam.breaks_three(|steam, call| steam.fail(call, Failure::NoAnswer));
+                });
+            },
             ..DOWN_HALFWAY
         },
         Situation {
@@ -454,27 +496,137 @@ fn there_is_only_one_notice_and_the_error_goes_first(cx: &mut TestAppContext) {
         ["Search", "Shelf", "Try again", "Hide", "Sync", "Settings"]
     );
 
-    let games = app.steam.answers.lock().unwrap()["GetOwnedGames"].clone();
     app.sync_with(|steam| steam.fail("GetOwnedGames", Failure::Offline));
     app.sees(&["No internet"]);
     app.does_not_see(&[incomplete, left]);
 
-    app.steam
-        .answers
-        .lock()
-        .unwrap()
-        .insert("GetOwnedGames".to_owned(), games);
     app.sync_with(one_incomplete);
     app.sees(&[incomplete]);
 
-    // It is hidden until another sync leaves some. Settings still says it.
+    // It is hidden until there is another one. Settings still says it.
     app.click("notice-hide");
     app.does_not_see(&[incomplete]);
     app.click("menu-settings");
     app.does_not_see(&[incomplete]);
     app.sees(&[in_settings]);
     app.sync_with(one_incomplete);
+    app.does_not_see(&[incomplete]);
+    app.sees(&[in_settings]);
+    app.open_again();
+    app.does_not_see(&[incomplete]);
+
+    let two_incomplete = |steam: &FakeSteam| steam.answer("GetPlayerAchievements 1", 200, None, "");
+    app.sync_with(two_incomplete);
+    app.sees(&["2 incomplete games"]);
+}
+
+/// A sync that nobody asked for leaves the notice where it was, with the games that it counted.
+#[gpui::test]
+fn hiding_the_incomplete_games_does_not_hide_the_ones_that_come_later(cx: &mut TestAppContext) {
+    let (one, two) = ("1 incomplete game", "2 incomplete games");
+    let mut app = App::alone(cx);
+    app.sync_with(|steam| steam.answer("GetPlayerAchievements 2", 200, None, ""));
+    app.sees(&[one]);
+
+    app.steam.plays();
+    app.steam.answer("GetPlayerAchievements 1", 200, None, "");
+    app.meanwhile("GetGameAchievements 2", move |app| {
+        // The first one is already incomplete too, and the shelf says so.
+        app.sees(&[one, "Lily Pads, 2 of 2, Not updated"]);
+        app.click("notice-hide");
+        app.does_not_see(&[one, two]);
+    });
+    app.minutes_pass(30);
+    app.it_happened();
+    app.sees(&[two]);
+
+    app.click("notice-hide");
+    app.does_not_see(&[one, two]);
+    app.open_again();
+    app.does_not_see(&[one, two]);
+}
+
+const NOT_SAVED: [&str; 2] = ["Could not save", "Check that there is space on the disk."];
+
+#[gpui::test]
+fn hiding_says_when_it_is_not_saved(cx: &mut TestAppContext) {
+    let incomplete = "1 incomplete game";
+    let one_incomplete = |steam: &FakeSteam| steam.answer("GetPlayerAchievements 2", 200, None, "");
+    let mut app = App::synced("en", cx);
+    app.sync_with(one_incomplete);
+    let folder = app.cannot_save();
+    app.click("notice-hide");
+    app.sees(&NOT_SAVED);
+    app.does_not_see(&[incomplete]);
+    let buttons = ["Search", "Shelf", "Try again", "Sync", "Settings"];
+    assert_eq!(app.buttons(), buttons);
+    app.click("notice-button");
+    app.sees(&NOT_SAVED);
+    assert!(app.steam.calls().is_empty(), "it only tries to hide them");
+
+    // What the library says now goes first, and there they are not hidden.
+    app.sync_with(one_incomplete);
     app.sees(&[incomplete]);
+    app.does_not_see(&NOT_SAVED);
+
+    app.click("notice-hide");
+    app.sees(&NOT_SAVED);
+    app.home.update(&mut app.cx, |home, _| home.folder = folder);
+    app.click("notice-button");
+    app.does_not_see(&NOT_SAVED);
+    app.does_not_see(&[incomplete]);
+    app.open_again();
+    app.does_not_see(&[incomplete]);
+}
+
+/// Something else is being saved, so hiding them takes longer than the next sync.
+#[gpui::test]
+fn trying_to_hide_again_hides_the_same_games(cx: &mut TestAppContext) {
+    let (one, two) = ("1 incomplete game", "2 incomplete games");
+    let mut app = App::synced("en", cx);
+    app.sync_with(|steam| steam.answer("GetPlayerAchievements 2", 200, None, ""));
+    app.sees(&[one]);
+    let folder = app.cannot_save();
+    app.home.update(&mut app.cx, |home, cx| {
+        let before = cx.background_executor().timer(Duration::from_secs(30));
+        home.saving = cx.spawn(async move |_, _| before.await);
+    });
+    app.click("notice-hide");
+    app.sync_with(|steam| steam.answer("GetPlayerAchievements 1", 200, None, ""));
+    app.sees(&[two]);
+
+    app.cx.advance_clock(Duration::from_secs(30));
+    app.sees(&NOT_SAVED);
+    app.does_not_see(&[one, two]);
+    app.home.update(&mut app.cx, |home, _| home.folder = folder);
+    app.click("notice-button");
+    // The person has not seen one of them yet.
+    app.sees(&[two]);
+    app.does_not_see(&NOT_SAVED);
+    app.open_again();
+    app.sees(&[two]);
+    app.click("notice-hide");
+    app.does_not_see(&[one, two]);
+}
+
+/// What stopped the last sync matters more.
+#[gpui::test]
+fn hiding_that_is_not_saved_does_not_cover_what_goes_first(cx: &mut TestAppContext) {
+    let mut app = App::synced("en", cx);
+    app.sync_with(|steam| steam.answer("GetPlayerAchievements 2", 200, None, ""));
+    app.cannot_save();
+    app.click("notice-hide");
+    app.sees(&NOT_SAVED);
+    app.home.update(&mut app.cx, |home, cx| {
+        home.stopped = Some(Stopped {
+            trouble: Trouble::Offline,
+            left: 0,
+            is_check: false,
+        });
+        cx.notify();
+    });
+    app.sees(&["No internet"]);
+    app.does_not_see(&NOT_SAVED);
 }
 
 /// What the system has can also not be a key.
@@ -520,10 +672,10 @@ fn the_keyboard_reaches_the_whole_menu(cx: &mut TestAppContext) {
     // again, Hide, Sync, Settings.
     app.cx.simulate_keystrokes("tab tab tab tab tab tab enter");
     app.sees(&["Stores"]);
-    // Light, Dark, Same as the system, Change key.
+    // Light, Dark, Same as the system, Sync automatically, Check, Change key.
     app.cx.simulate_keystrokes("tab tab enter");
     assert_eq!(app.saved_theme(), Theme::Dark);
-    app.cx.simulate_keystrokes("tab tab enter");
+    app.cx.simulate_keystrokes("tab tab tab tab enter");
     app.sees(&["New Steam key"]);
     // Paste, Save, Cancel.
     app.cx.simulate_keystrokes("tab tab enter");

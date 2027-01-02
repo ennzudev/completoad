@@ -1,6 +1,7 @@
 //! No test uses the network. Steam is a fake one, and its account, games and key are made up.
 
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     fs,
     path::PathBuf,
@@ -11,7 +12,7 @@ use std::{
 use completoad_core::{
     library::{
         self, Achievement, DateSource, Details, Game, Library, Medal, Progress as State, Reviews,
-        Store, Timestamp,
+        Store, SyncState, Timestamp,
     },
     steam::{
         self, Error, Failure, Finished, Key, Profile, Progress, Request, Response, Steam,
@@ -46,9 +47,12 @@ type Instead = Box<dyn Fn(&str, &str, usize) -> Option<Answer> + Send + Sync>;
 /// One achievement: its id, whether the person has it, and since when.
 type Unlock = (&'static str, bool, i64);
 
+#[derive(Clone)]
 struct FakeGame {
     id: u32,
     kind: Option<u8>,
+    /// `None` if Steam does not say them.
+    minutes: Option<u32>,
     /// What the store says about its images, if it is asked.
     assets: Value,
     /// The other parts of its page, each with its name. The store says the ones it is asked for.
@@ -168,6 +172,18 @@ impl FakeSteam {
         received.iter().filter(|one| one.call == call).count()
     }
 
+    /// The games that it was asked the achievements of, in order.
+    fn asked(&self) -> Vec<String> {
+        let received = self.received();
+        let lists = received
+            .iter()
+            .filter(|one| one.call == "GetGameAchievements");
+        let mut asked: Vec<_> = lists.map(|one| one.parameters["appid"].clone()).collect();
+        // When there is no answer, the same call is made again at once.
+        asked.dedup();
+        asked
+    }
+
     fn waits(&self) -> Vec<Wait> {
         self.waits.lock().unwrap().clone()
     }
@@ -283,6 +299,7 @@ fn game(id: u32, achievements: &[Unlock]) -> FakeGame {
     FakeGame {
         id,
         kind: Some(0),
+        minutes: Some(id * 6),
         assets: Value::Null,
         page: Value::Null,
         achievements: achievements.to_vec(),
@@ -317,7 +334,8 @@ fn page(developers: &[&str]) -> Value {
 }
 
 fn owned(game: &FakeGame) -> Value {
-    json!({"appid": game.id, "name": format!("Game {}", game.id), "playtime_forever": game.id * 6})
+    let name = format!("Game {}", game.id);
+    json!({"appid": game.id, "name": name, "playtime_forever": game.minutes})
 }
 
 fn unlock((id, achieved, at): &Unlock) -> Value {
@@ -399,9 +417,13 @@ impl Folder {
             .collect()
     }
 
+    fn state(&self) -> SyncState {
+        self.library().sync_state(Store::Steam).unwrap()
+    }
+
     /// How many games are left, and how many are incomplete.
     fn left(&self) -> (u32, u32) {
-        let state = self.library().sync_state(Store::Steam).unwrap();
+        let state = self.state();
         (state.left, state.incomplete)
     }
 
@@ -431,13 +453,33 @@ impl Folder {
     fn sync(&self, steam: &FakeSteam) -> Result<(), Error> {
         self.run(steam, |client, library| {
             client.start_sync(library, ACCOUNT)?;
-            client.resume_sync(library, NOW, &mut |_| {})
+            client.resume_sync(library, &|| NOW, &mut |_| {})
         })
+    }
+
+    /// Brings only what may have something new.
+    fn update(&self, steam: &FakeSteam) -> Result<(), Error> {
+        self.update_at(steam, NOW)
+    }
+
+    fn update_at(&self, steam: &FakeSteam, now: Timestamp) -> Result<(), Error> {
+        self.run(steam, |client, library| {
+            client.start_update(library, ACCOUNT, &|| now)?;
+            client.resume_sync(library, &|| now, &mut |_| {})
+        })
+    }
+
+    /// Continues with what is left, or asks about every game if nothing is.
+    fn sync_or_resume(&self, steam: &FakeSteam) -> Result<(), Error> {
+        match self.left() {
+            (0, _) => self.sync(steam),
+            _ => self.resume(steam),
+        }
     }
 
     fn resume(&self, steam: &FakeSteam) -> Result<(), Error> {
         self.run(steam, |client, library| {
-            client.resume_sync(library, NOW, &mut |_| {})
+            client.resume_sync(library, &|| NOW, &mut |_| {})
         })
     }
 }
@@ -553,7 +595,7 @@ fn what_steam_does_not_say_stays_as_it_was_if_the_sync_continues_later() {
         let mut names = Vec::new();
         folder
             .run(&silent(), |client, library| {
-                client.resume_sync(library, NOW, &mut |progress| {
+                client.resume_sync(library, &|| NOW, &mut |progress| {
                     if let Some(Finished::Saved(game)) = progress.finished {
                         names.push(game.name);
                     }
@@ -942,6 +984,19 @@ fn five_games() -> impl Iterator<Item = FakeGame> {
         .map(|id| game(id, &[("a", true, LAST.0)]))
 }
 
+/// Steam, with the same answer every time that one call is made about some of its games.
+fn failing(
+    games: impl IntoIterator<Item = FakeGame>,
+    which: &[&'static str],
+    call: &'static str,
+    answer: MakeAnswer,
+) -> FakeSteam {
+    let steam = FakeSteam::new(games);
+    which
+        .iter()
+        .fold(steam, |steam, game| steam.with(call, game, answer))
+}
+
 fn pauses(seconds: &[u64]) -> Vec<Wait> {
     let pause = |seconds: &u64| Wait::Pause(Duration::from_secs(*seconds));
     seconds.iter().map(pause).collect()
@@ -1035,11 +1090,16 @@ fn a_bad_moment_of_steam_is_tried_again_once() {
         assert_eq!(folder.games().len(), 5);
 
         let folder = Folder::new();
-        let always = FakeSteam::new(five_games()).with("GetGameAchievements", "20", answer);
+        let always = failing(
+            five_games(),
+            &["20", "30", "40"],
+            "GetGameAchievements",
+            answer,
+        );
         let error = folder.sync(&always).expect_err("the sync stops");
         assert_eq!(reason(&error), expected);
         assert_eq!(error.to_string(), text);
-        assert_eq!(always.waits(), [RETRY]);
+        assert_eq!(always.waits(), [RETRY; 3]);
         assert_eq!(folder.left(), (4, 0));
     }
 }
@@ -1068,7 +1128,12 @@ fn a_rejected_key_is_not_a_private_profile() {
     ];
     for (answer, expected) in cases {
         let folder = Folder::new();
-        let steam = FakeSteam::new(five_games()).with("GetPlayerAchievements", "20", answer);
+        let steam = failing(
+            five_games(),
+            &["20", "30", "40"],
+            "GetPlayerAchievements",
+            answer,
+        );
         let error = folder.sync(&steam).expect_err("the sync stops");
         assert_eq!(reason(&error), expected);
         assert_eq!(steam.waits(), []);
@@ -1330,7 +1395,7 @@ fn progress(folder: &Folder, steam: &FakeSteam, starts: bool) -> (Vec<Progress>,
         if starts {
             client.start_sync(library, ACCOUNT)?;
         }
-        client.resume_sync(library, NOW, &mut |progress| {
+        client.resume_sync(library, &|| NOW, &mut |progress| {
             // What it says is already saved.
             if let Some(Finished::Saved(game)) = &progress.finished {
                 assert!(folder.games().contains(game), "{game:?}");
@@ -1531,7 +1596,7 @@ fn the_new_cover_of_a_saved_game_does_not_wait_for_its_achievements() {
                 client.start_sync(library, ACCOUNT)?;
                 match starts_only {
                     true => Ok(()),
-                    false => client.resume_sync(library, NOW, &mut |_| {}),
+                    false => client.resume_sync(library, &|| NOW, &mut |_| {}),
                 }
             })
             .unwrap();
@@ -1834,5 +1899,403 @@ fn every_error_says_the_call_and_not_what_was_in_it() {
         // `Folder::run` checks that none of them shows the key.
         let error: steam::Error = folder.sync(&steam).expect_err("the sync stops");
         assert_eq!(error.to_string(), expected);
+    }
+}
+
+/// A game with one achievement that the person has, played for some minutes.
+fn played(id: u32, minutes: impl Into<Option<u32>>) -> FakeGame {
+    FakeGame {
+        minutes: minutes.into(),
+        ..game(id, &[("a", true, LAST.0)])
+    }
+}
+
+fn no_answer() -> Answer {
+    Err(Failure::NoAnswer)
+}
+
+/// A list of achievements that this version does not understand.
+fn incomplete() -> Answer {
+    Ok(with_result(2, json!({})))
+}
+
+/// One that is not for everyone to see, with a good key.
+fn forbidden() -> Answer {
+    let body = json!({"playerstats": {"error": "Profile is not public", "success": false}});
+    Ok(response(403, None, body.to_string()))
+}
+
+const LIST: &str = "GetGameAchievements";
+const PLAYER: &str = "GetPlayerAchievements";
+
+#[test]
+fn only_the_games_that_the_person_played_are_asked_about() {
+    let folder = Folder::new();
+    let with_cover = |game: FakeGame, file: &str| FakeGame {
+        assets: assets(game.id, file),
+        ..game
+    };
+    let before = [(10, 60), (20, 5), (30, 0)];
+    folder
+        .sync(&FakeSteam::new(before.map(|(id, minutes)| {
+            with_cover(played(id, minutes), "old.jpg")
+        })))
+        .unwrap();
+
+    let now = [(10, 60), (20, 8), (30, 0)];
+    let steam = FakeSteam::new(now.map(|(id, minutes)| with_cover(played(id, minutes), "new.jpg")));
+    folder.update(&steam).unwrap();
+    assert_eq!(steam.asked(), ["20"]);
+    assert_eq!(steam.count(PLAYER), 1);
+    let games = folder.games();
+    assert!(games.iter().all(|game| game.in_library));
+    assert_eq!(folder.state().total, 3);
+    assert_eq!(games[1].playtime_minutes, Some(8));
+    let path = |id| Some(format!("steam/apps/{id}/new.jpg?t=1700000000"));
+    assert_eq!(covers(&folder), [path(10), path(20), path(30)]);
+
+    // Nothing changed, and then only that one is not there anymore.
+    for listed in [3, 2] {
+        let now = now.iter().take(listed);
+        let steam = FakeSteam::new(now.map(|(id, minutes)| played(*id, *minutes)));
+        folder.update(&steam).unwrap();
+        let calls: Vec<_> = steam
+            .received()
+            .iter()
+            .map(|one| one.call.clone())
+            .collect();
+        assert_eq!(calls, ["GetOwnedGames", "GetItems"]);
+        let in_library = folder.games().into_iter().map(|game| game.in_library);
+        assert!(in_library.eq([true, true, listed == 3]));
+        assert_eq!(folder.state().total, listed as u32);
+    }
+}
+
+#[test]
+fn a_game_is_also_asked_about_if_something_is_missing_in_the_library() {
+    let folder = Folder::new();
+    let first = [
+        played(10, 60),
+        played(20, None),
+        played(30, 5),
+        played(40, 7),
+    ];
+    let steam = FakeSteam::new(first).with(LIST, "30", incomplete);
+    folder.sync(&steam).unwrap();
+    let without_the_last = [played(10, None), played(20, None), played(30, 5)];
+    let steam = FakeSteam::new(without_the_last).with(LIST, "30", incomplete);
+    folder.update(&steam).unwrap();
+    assert_eq!(steam.asked(), ["30"], "Steam does not say the hours of 10");
+
+    let steam = FakeSteam::new([
+        played(10, None),
+        // Nobody knew its hours.
+        played(20, 0),
+        // It is incomplete.
+        played(30, 5),
+        // It comes back.
+        played(40, 7),
+        // It is new.
+        played(50, 0),
+    ]);
+    folder.update(&steam).unwrap();
+    assert_eq!(steam.asked(), ["20", "30", "40", "50"]);
+    assert_eq!(folder.left(), (0, 0));
+    assert_eq!(folder.games()[0].playtime_minutes, Some(60));
+}
+
+#[test]
+fn a_game_that_arrives_incomplete_keeps_its_hours_and_is_asked_about_again() {
+    let folder = Folder::new();
+    folder.sync(&FakeSteam::new([played(10, 60)])).unwrap();
+    for _ in 0..2 {
+        let steam = FakeSteam::new([played(10, 90)]).with(LIST, "10", incomplete);
+        folder.update(&steam).unwrap();
+        assert_eq!(steam.asked(), ["10"]);
+        assert_eq!(folder.games()[0].playtime_minutes, Some(60));
+        assert_eq!(folder.left(), (0, 1));
+    }
+    folder.update(&FakeSteam::new([played(10, 90)])).unwrap();
+    assert_eq!(folder.games()[0].playtime_minutes, Some(90));
+    assert_eq!(folder.left(), (0, 0));
+}
+
+#[test]
+fn a_new_achievement_of_a_game_that_nobody_played_waits_for_the_next_day() {
+    let folder = Folder::new();
+    folder.sync(&FakeSteam::new([played(10, 60)])).unwrap();
+    let grown = || FakeGame {
+        achievements: vec![("a", true, LAST.0), ("b", false, 0)],
+        ..played(10, 60)
+    };
+    let hours = |hours: i64| Timestamp(NOW.0 + hours * 60 * 60);
+
+    folder
+        .update_at(&FakeSteam::new([grown()]), hours(23))
+        .unwrap();
+    assert_eq!(folder.contents()[0].1.len(), 1);
+    assert_eq!(folder.state().checked_at, Some(NOW));
+    folder
+        .update_at(&FakeSteam::new([grown()]), hours(24))
+        .unwrap();
+    assert_eq!(folder.contents()[0].1.len(), 2);
+    assert_eq!(folder.state().checked_at, Some(hours(24)));
+}
+
+#[test]
+fn a_sync_of_every_game_that_stops_continues_and_never_starts_again() {
+    fn offline() -> Answer {
+        Err(Failure::Offline)
+    }
+    let first = five_games().collect::<Vec<_>>();
+    let mut played = first.clone();
+    played[0].minutes = Some(1_000);
+    for (starts, games, expected) in [
+        (true, played, vec!["10", "30", "40", "50"]),
+        (false, first.clone(), vec!["30", "40", "50"]),
+    ] {
+        let folder = Folder::new();
+        folder.sync(&FakeSteam::new(first.clone())).unwrap();
+        let later = Timestamp(NOW.0 + 24 * 60 * 60);
+        let steam = FakeSteam::new(first.clone()).with(LIST, "30", offline);
+        let error = folder.update_at(&steam, later).expect_err("it stops");
+        assert_eq!(reason(&error), "offline");
+        let state = folder.state();
+        assert_eq!((state.left, state.checking), (3, true));
+        assert_eq!(state.checked_at, Some(NOW));
+
+        let steam = FakeSteam::new(games);
+        if starts {
+            folder.update_at(&steam, later).unwrap();
+        } else {
+            folder.resume(&steam).unwrap();
+        }
+        assert_eq!(steam.asked(), expected);
+        let state = folder.state();
+        assert_eq!((state.left, state.checking), (0, false));
+        let end = if starts { later } else { NOW };
+        assert_eq!((state.synced_at, state.checked_at), (Some(end), Some(end)));
+    }
+}
+
+#[test]
+fn a_sync_ends_when_its_last_game_arrives() {
+    let folder = Folder::new();
+    let clock = Cell::new(NOW.0);
+    let steam = FakeSteam::new(three_games());
+    folder
+        .run(&steam, |client, library| {
+            client.start_sync(library, ACCOUNT)?;
+            client.resume_sync(library, &|| Timestamp(clock.get()), &mut |progress| {
+                clock.set(NOW.0 + i64::from(progress.done) * 60);
+            })
+        })
+        .unwrap();
+    let end = Some(Timestamp(NOW.0 + 120));
+    let state = folder.state();
+    assert_eq!((state.synced_at, state.checked_at), (end, end));
+}
+
+#[test]
+fn a_game_that_fails_does_not_stop_the_others() {
+    let failures: [(&str, MakeAnswer); 3] = [
+        (LIST, no_answer),
+        (LIST, || status(500)),
+        (PLAYER, forbidden),
+    ];
+    for (call, answer) in failures {
+        let folder = Folder::new();
+        let steam = failing(five_games(), &["20"], call, answer);
+        folder.sync(&steam).unwrap();
+        assert_eq!(steam.asked(), ["10", "20", "30", "40", "50", "20"]);
+        assert_eq!(folder.games().len(), 4);
+        assert_eq!(folder.left(), (0, 1));
+        assert!(!folder.state().checking, "it ended");
+
+        // It fails as many times as the same call is made at once.
+        let folder = Folder::new();
+        let attempts = if call == LIST { 2 } else { 1 };
+        let steam = FakeSteam::new(five_games())
+            .with_attempts(call, "20", move |attempt| (attempt < attempts).then(answer));
+        folder.sync(&steam).unwrap();
+        assert_eq!(steam.asked(), ["10", "20", "30", "40", "50", "20"]);
+        assert_eq!(folder.games().len(), 5);
+        assert_eq!(folder.left(), (0, 0));
+    }
+}
+
+#[test]
+fn three_games_in_a_row_that_fail_stop_the_sync() {
+    let six = || (1..=6).map(|id| game(id * 10, &[("a", true, LAST.0)]));
+    let folder = Folder::new();
+    let steam = failing(six(), &["20", "30", "40"], PLAYER, forbidden);
+    let error = folder.sync(&steam).expect_err("it stops");
+    assert_eq!(reason(&error), "private");
+    assert_eq!(steam.asked(), ["10", "20", "30", "40"]);
+    assert_eq!(folder.left(), (5, 0), "they have another chance");
+    assert_eq!(folder.state().synced_at, None);
+
+    let steam = FakeSteam::new(six());
+    folder.resume(&steam).unwrap();
+    assert_eq!(steam.asked(), ["50", "60", "20", "30", "40"]);
+    assert_eq!(folder.games().len(), 6);
+
+    // One that arrives between them changes everything, and so does an incomplete one.
+    for third in [None, Some(incomplete as MakeAnswer)] {
+        let folder = Folder::new();
+        let mut steam = six().fold(FakeSteam::new(six()), |steam, game| {
+            let name: &'static str =
+                ["10", "20", "30", "40", "50", "60"][game.id as usize / 10 - 1];
+            match name {
+                "10" | "20" | "40" | "50" => {
+                    steam.with_attempts(LIST, name, |attempt| (attempt < 2).then(no_answer))
+                }
+                _ => steam,
+            }
+        });
+        if let Some(answer) = third {
+            steam = steam.with(LIST, "30", answer);
+        }
+        folder.sync(&steam).unwrap();
+        assert_eq!(
+            steam.asked(),
+            ["10", "20", "30", "40", "50", "60", "10", "20", "40", "50"]
+        );
+        assert_eq!(folder.left(), (0, u32::from(third.is_some())));
+    }
+}
+
+#[test]
+fn two_games_that_fail_twice_are_not_three_in_a_row() {
+    let folder = Folder::new();
+    let steam = failing(five_games(), &["40", "50"], LIST, no_answer);
+    folder.sync(&steam).unwrap();
+    assert_eq!(steam.asked(), ["10", "20", "30", "40", "50", "40", "50"]);
+    assert_eq!(folder.left(), (0, 2));
+}
+
+#[test]
+fn what_is_not_about_one_game_stops_the_sync_at_once() {
+    let cases: [(MakeAnswer, &str); 3] = [
+        (|| Err(Failure::Offline), "offline"),
+        (|| too_many(Some(600)), "busy"),
+        (|| status(401), "rejected"),
+    ];
+    for (answer, expected) in cases {
+        let folder = Folder::new();
+        let steam = FakeSteam::new(five_games()).with(PLAYER, "20", answer);
+        let error = folder.sync(&steam).expect_err("it stops");
+        assert_eq!(reason(&error), expected);
+        assert_eq!(steam.asked(), ["10", "20"]);
+        assert_eq!(folder.left(), (4, 0));
+
+        // The same when it is only about the ones that were already incomplete.
+        let folder = Folder::new();
+        folder
+            .sync(&failing(five_games(), &["20", "30"], LIST, incomplete))
+            .unwrap();
+        let steam = FakeSteam::new(five_games()).with(PLAYER, "20", answer);
+        let later = Timestamp(NOW.0 + 60);
+        let error = folder.update_at(&steam, later).expect_err("it stops");
+        assert_eq!(reason(&error), expected);
+        assert_eq!(steam.asked(), ["20"]);
+        assert_eq!(folder.left(), (2, 2));
+        assert_eq!(folder.state().synced_at, Some(NOW));
+    }
+}
+
+/// Games that always fail cannot keep a sync from ending, nor the others from arriving.
+#[test]
+fn a_sync_ends_even_if_some_games_always_fail() {
+    let bad = ["10", "20", "30", "50", "80"];
+    let games = || (1..=9).map(|id| game(id * 10, &[("a", true, LAST.0)]));
+    for starts in [true, false] {
+        let folder = Folder::new();
+        let mut runs = 1;
+        let mut result = folder.sync(&failing(games(), &bad, LIST, no_answer));
+        while let Err(error) = result {
+            assert_eq!(reason(&error), "unexpected");
+            runs += 1;
+            assert!(runs < 10, "it never ends");
+            let steam = failing(games(), &bad, LIST, no_answer);
+            result = if starts {
+                folder.update(&steam)
+            } else {
+                folder.resume(&steam)
+            };
+        }
+        let state = folder.state();
+        assert_eq!((state.left, state.incomplete), (0, 5));
+        assert_eq!((state.synced_at, state.checked_at), (Some(NOW), Some(NOW)));
+        assert_eq!(folder.games().len(), 4, "the others arrived");
+    }
+}
+
+/// Four games that the sync could not bring, and one that it did.
+fn with_four_bad_games(were_there: bool) -> (Folder, impl Fn(u32) -> FakeSteam) {
+    let bad = ["10", "20", "30", "40"];
+    let steam = move |minutes| {
+        let bad_games = (1..=4).map(|id| played(id * 10, 5));
+        failing(
+            bad_games.chain([played(50, minutes)]),
+            &bad,
+            LIST,
+            no_answer,
+        )
+    };
+    let folder = Folder::new();
+    if were_there {
+        let all = (1..=5).map(|id| played(id * 10, 5));
+        folder.sync(&FakeSteam::new(all)).unwrap();
+    }
+    while folder.sync_or_resume(&steam(5)).is_err() {}
+    assert_eq!(folder.left(), (0, 4));
+    (folder, steam)
+}
+
+#[test]
+fn a_game_that_was_played_does_not_wait_for_the_ones_that_always_fail() {
+    for were_there in [true, false] {
+        // Each of these is how many times it fails.
+        for failures in [0, 1, 2] {
+            let (folder, steam) = with_four_bad_games(were_there);
+            let once = steam(9).with_attempts(LIST, "50", move |attempt| {
+                (attempt < failures * 2).then(no_answer)
+            });
+            folder.update(&once).unwrap();
+            assert_eq!(once.asked()[0], "50");
+            if failures == 2 {
+                assert_eq!(folder.left(), (0, 5));
+                folder.update(&steam(9)).unwrap();
+            }
+            assert_eq!(folder.left(), (0, 4));
+            let games = folder.games();
+            let game = games.iter().find(|game| game.store_id == "50").unwrap();
+            assert_eq!(game.playtime_minutes, Some(9));
+        }
+    }
+}
+
+#[test]
+fn the_games_that_always_fail_are_not_an_error_and_stay_hidden() {
+    let (folder, steam) = with_four_bad_games(true);
+    let bad = ["10", "20", "30", "40"].map(str::to_owned);
+    (folder.library())
+        .hide_incomplete(Store::Steam, &bad)
+        .unwrap();
+    let mut asked = Vec::new();
+    for run in 1..=4 {
+        let later = Timestamp(NOW.0 + run * 1_800);
+        let steam = steam(5);
+        folder.update_at(&steam, later).unwrap();
+        assert_eq!(steam.asked().len(), 3, "it does not insist");
+        asked.extend(steam.asked());
+        let state = folder.state();
+        assert_eq!((state.left, state.incomplete, state.hidden), (0, 4, 4));
+        assert_eq!(state.synced_at, Some(later));
+    }
+    for game in ["10", "20", "30", "40"] {
+        let times = asked.iter().filter(|asked| *asked == game).count();
+        assert_eq!(times, 3, "all of them have the same chances");
     }
 }

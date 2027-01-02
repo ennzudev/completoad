@@ -3,7 +3,7 @@
 use std::{cell::RefCell, sync::Arc};
 
 use completoad_core::{
-    covers::{Download, Picture},
+    covers::{Download, Downloaded, Picture},
     library::{Achievement, Details, Library, ListedGame, Progress, Timestamp},
 };
 use gpui::{
@@ -41,7 +41,7 @@ fn names(row: &Row) -> Vec<String> {
 struct NoServer;
 
 impl Download for NoServer {
-    fn download(&self, picture: &Picture) -> Option<Vec<u8>> {
+    fn download(&self, picture: &Picture, _: Option<Timestamp>) -> Downloaded {
         panic!("nobody expected {picture:?}");
     }
 }
@@ -202,7 +202,9 @@ fn a_screen_reader_says_each_game_at_once(cx: &mut TestAppContext) {
         games.extend([listed("Full", 5), listed("Soundtrack", 0)]);
         library.start_sync(Store::Steam, "1", &games).unwrap();
         for name in ["Late", "New"] {
-            library.leave_incomplete(Store::Steam, name).unwrap();
+            library
+                .leave_incomplete(Store::Steam, name, Timestamp(1_700_000_000))
+                .unwrap();
         }
     });
     app.resize(1_600., 1_400.);

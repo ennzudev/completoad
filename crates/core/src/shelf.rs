@@ -11,7 +11,7 @@ use crate::{
 #[derive(Clone, Debug, Default)]
 pub struct Shelf {
     games: Vec<Game>,
-    /// The ones whose achievements arrived incomplete. Some of them are also in `games`.
+    /// The ones whose achievements did not arrive complete. Some of them are also in `games`.
     incomplete: Vec<(Store, ListedGame)>,
 }
 
@@ -95,7 +95,16 @@ impl Shelf {
                     None => self.games.push(game),
                 }
             }
-            Finished::Incomplete(game) => self.incomplete.push((Store::Steam, game)),
+            Finished::Incomplete(game) => {
+                let store = Store::Steam;
+                let mut incomplete = self.incomplete.iter_mut();
+                let before = incomplete
+                    .find(|(other, before)| *other == store && before.store_id == game.store_id);
+                match before {
+                    Some((_, before)) => *before = game,
+                    None => self.incomplete.push((store, game)),
+                }
+            }
             Finished::LeftOut => {}
         }
     }

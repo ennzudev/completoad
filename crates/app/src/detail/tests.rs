@@ -78,7 +78,7 @@ impl App {
                 cx,
             )
         });
-        view.update(cx, |view, _| view.allow_sync(true));
+        view.update(cx, |view, _| view.allow_sync(true, false));
         let root = view.clone();
         let (_, cx) = cx.add_window_view(|_, _| Root(root));
         let mut app = Self {
@@ -507,7 +507,7 @@ fn a_game_says_how_it_is(cx: &mut TestAppContext) {
     let incomplete = |library: &mut Library| {
         let game = std::slice::from_ref(&bare()).to_vec();
         library.start_sync(Store::Steam, "me", &game).unwrap();
-        library.leave_incomplete(Store::Steam, "10").unwrap();
+        library.leave_incomplete(Store::Steam, "10", NOW).unwrap();
     };
     let old = move |library: &mut Library| {
         save(library, &bare(), &[pending("a")]);
@@ -1164,7 +1164,7 @@ fn a_sync_starts_from_here_only_if_it_can(cx: &mut TestAppContext) {
     assert_eq!(asked.take(), 1);
 
     app.view.update(&mut app.cx, |view, cx| {
-        view.allow_sync(false);
+        view.allow_sync(false, false);
         cx.notify();
     });
     app.click("detail-sync");
@@ -1389,7 +1389,7 @@ fn what_was_found_waits_until_the_game_has_its_achievements(cx: &mut TestAppCont
             let mut app = App::open(cx, "en", |library| {
                 if is_incomplete {
                     library.start_sync(Store::Steam, "me", &[pond()]).unwrap();
-                    library.leave_incomplete(Store::Steam, "10").unwrap();
+                    library.leave_incomplete(Store::Steam, "10", NOW).unwrap();
                 } else {
                     save(library, &pond(), &[]);
                 }

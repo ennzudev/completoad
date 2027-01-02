@@ -18,6 +18,7 @@ library-unavailable-detail = El archivo puede estar dañado, abierto en otro pro
 connect-title = Conecta tu Steam
 connect-intro = Completoad trae tus juegos, tus horas y tus logros con una clave de Steam que solo es tuya.
 connect-note-key = La clave se guarda en el almacén de contraseñas de tu sistema y solo se le envía a Steam.
+connect-note-auto = Completoad se actualiza sola mientras está abierta. Puedes apagarlo en Ajustes.
 connect-note-data = Tus juegos y logros se guardan en este equipo. Completoad no es de Valve ni está afiliada a Steam.
 connect-step-open = Abre la página de claves de Steam e inicia sesión.
 connect-open-page = Abrir página
@@ -37,6 +38,8 @@ menu-settings = Ajustes
 # These two take the place of button-sync.
 menu-syncing = Sincronizando
 menu-connect-store = Conectar una tienda
+# How far a sync of the whole library is, next to menu-syncing.
+menu-check-progress = { $done } de { $total }
 
 ## Search, which opens above any screen that has the menu.
 
@@ -122,8 +125,8 @@ detail-not-updated = No se actualizó en la última sincronización. Ves lo últ
 detail-left-library = Ya no está en tu biblioteca de Steam. Tus logros se quedan aquí.
 # Goes below game-no-achievements-yet.
 detail-no-data-yet = Steam no los entregó completos. Se intenta otra vez en la próxima sincronización.
-# $day, $month (from 1 to 12) and $year are numbers. Write them in the order of the language.
-date = { $day } { $month ->
+# $day and $month (from 1 to 12) are numbers. Write them in the order of the language.
+day = { $day } { $month ->
     [1] ene
     [2] feb
     [3] mar
@@ -136,12 +139,24 @@ date = { $day } { $month ->
     [10] oct
     [11] nov
    *[12] dic
-} { $year }
+}
+# The same with $year, which is also a number.
+date = { day } { $year }
 # $hour12 goes from 1 to 12, and $half says am or pm. A language that counts 24 hours uses $hour,
 # which goes from 0 to 23.
 time = { $hour12 }:{ $minute } { $half ->
     [am] a.m.
    *[pm] p.m.
+}
+# How long ago something was. $unit says now, minutes, hours or days, and $count how many.
+ago = { $unit ->
+    [now] ahora
+    [minutes] hace { $count } min
+    [hours] hace { $count } h
+   *[days] hace { $count } { $count ->
+        [one] día
+       *[other] días
+    }
 }
 
 ## Notices of the menu. They are short, and Settings says more.
@@ -167,6 +182,8 @@ notice-busy = Steam pidió esperar. Continúa en unos minutos.
 notice-left-reopen = Quedaron pendientes la última vez.
 notice-offline-title = Sin internet
 notice-offline = Lo guardado sigue aquí.
+# The same when the app syncs on its own.
+notice-offline-auto = Lo guardado sigue aquí. Se actualiza cuando vuelva.
 notice-key-rejected-title = Steam rechazó tu clave
 notice-key-rejected = Tus juegos siguen aquí, pero no se actualizan.
 notice-key-unreadable-title = No se pudo leer tu clave
@@ -198,10 +215,45 @@ settings-theme = Tema
 theme-light = Claro
 theme-dark = Oscuro
 theme-system = Igual que el sistema
+settings-sync = Sincronización
+settings-auto-sync = Sincronizar automáticamente
+settings-auto-sync-detail = Al abrir la app y cada 30 minutos mientras esté abierta. Una vez al día revisa toda la biblioteca. No interrumpe mientras juegas.
+settings-full-check = Revisar toda la biblioteca
+settings-full-check-detail = Busca cambios en todos tus juegos, también en los que no has abierto.
+# $when says now, today, yesterday or before. The rest is the same as in day and time.
+settings-full-check-last = Última revisión: { $when ->
+    [now] ahora
+    [today] hoy, { time }
+    [yesterday] ayer, { time }
+   *[before] { day }, { time }
+}
+settings-full-check-progress = Revisando { $done } de { $total } { $total ->
+    [one] juego
+   *[other] juegos
+}
+settings-full-check-left = Se quedó a medias. { $left ->
+    [one] Falta
+   *[other] Faltan
+} { $left } de { $total } { $total ->
+    [one] juego
+   *[other] juegos
+}.
+settings-full-check-wait = Podrás revisar cuando termine la sincronización.
+settings-full-check-off = Enciende una tienda para poder revisar.
+# What the button says to a screen reader, while it checks and to continue one that stopped.
+settings-full-check-running = Revisando toda la biblioteca
+settings-full-check-continue = Continuar la revisión
 settings-stores = Tiendas
 store-steam = Steam
+store-last-sync = Última sincronización: { ago }
 store-connected = Conectada.
 store-not-connected = Sin conectar.
+# The button to sync a store, for a screen reader.
+store-sync = Sincronizar { $store }
+# The switch of a store, for a screen reader.
+store-use = Usar { $store }
+# What a store says while its switch is off.
+store-off = Apagada. Sus juegos no se actualizan.
 settings-new-key = Clave nueva de Steam
 settings-key-hint = 32 letras y números
 settings-private-next = Cuando lo cambies, vuelve aquí y sincroniza.
@@ -224,6 +276,8 @@ games-incomplete =
 
 button-cancel = Cancelar
 button-sync = Sincronizar
+button-check = Revisar
+button-checking = Revisando
 button-change-key = Cambiar la clave
 button-retry = Reintentar
 button-continue = Continuar
