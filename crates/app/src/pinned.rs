@@ -70,9 +70,9 @@ pub struct PinnedView {
     edges: Edges,
 }
 
-type GameId = (Store, String);
+pub type GameId = (Store, String);
 
-fn id_of(game: &PinnedGame) -> GameId {
+pub fn id_of(game: &PinnedGame) -> GameId {
     (game.store, game.store_id.clone())
 }
 
@@ -479,6 +479,10 @@ impl PinnedView {
         }
         cx.notify();
     }
+}
+
+pub fn cover_of(game: &PinnedGame) -> Option<Picture> {
+    picture(game, Kind::Cover, &game.cover)
 }
 
 fn picture(game: &PinnedGame, kind: Kind, path: &Option<String>) -> Option<Picture> {

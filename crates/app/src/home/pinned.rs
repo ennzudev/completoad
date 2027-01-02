@@ -3,9 +3,7 @@
 use std::{collections::HashMap, mem, rc::Rc};
 
 use completoad_core::{
-    covers::{Kind, Picture},
     i18n::TextId,
-    library::Store,
     pinned::{Pinned, PinnedGame},
     shelf::ShelfGame,
     steam::Finished,
@@ -25,6 +23,7 @@ use crate::{
     covers::{Place, Shown, Wanted},
     data,
     detail::DetailView,
+    pinned::{GameId, cover_of, id_of},
     rows::{self, Edges},
     scrollbar::{Grab, scrollbar},
     shelf::small_cover,
@@ -60,12 +59,6 @@ impl MenuList {
     pub fn scroll_to_end(&self) {
         self.list.scroll_to_end();
     }
-}
-
-type GameId = (Store, String);
-
-fn id_of(game: &PinnedGame) -> GameId {
-    (game.store, game.store_id.clone())
 }
 
 impl Home {
@@ -376,13 +369,4 @@ impl Home {
                     .child(self.texts.number(count)),
             )
     }
-}
-
-pub fn cover_of(game: &PinnedGame) -> Option<Picture> {
-    Some(Picture {
-        kind: Kind::Cover,
-        store: game.store,
-        store_id: game.store_id.clone(),
-        path: game.cover.clone()?,
-    })
 }

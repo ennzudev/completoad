@@ -11,7 +11,7 @@ use gpui::{
     Window, canvas, div, font, list, prelude::*, px, relative, size,
 };
 
-use super::{Asked, GameId, PinnedView, Row, Stop, id_of, picture};
+use super::{Asked, GameId, PinnedView, Row, Stop, cover_of, id_of, picture};
 use crate::{
     brand,
     colors::Colors,
@@ -259,10 +259,7 @@ impl PinnedView {
             let game = row.game().map(|game| &self.pinned.games[game]);
             let images = game.into_iter().flat_map(|game| {
                 let is_first = matches!(row, Row::Game { .. });
-                let cover = is_first.then(|| {
-                    let cover = picture(game, Kind::Cover, &game.cover);
-                    wanted(cover, COVER, COVER * 1.5)
-                });
+                let cover = is_first.then(|| wanted(cover_of(game), COVER, COVER * 1.5));
                 let icons = game.missing[row.achievements()].iter();
                 let icons =
                     icons.map(|one| wanted(picture(game, Kind::Icon, &one.icon), ICON, ICON));
@@ -457,8 +454,7 @@ impl PinnedView {
 
     fn cover(&self, game: &PinnedGame, colors: &Colors, cx: &Context<Self>) -> Stateful<Div> {
         let id = SharedString::from(format!("pinned-{}", game.store_id));
-        let cover = picture(game, Kind::Cover, &game.cover);
-        let shown = cover.map(|cover| self.images.read(cx).get(&cover));
+        let shown = cover_of(game).map(|cover| self.images.read(cx).get(&cover));
         let cover = BigCover {
             shown: shown.unwrap_or(Shown::Nothing),
             name: &game.name,
