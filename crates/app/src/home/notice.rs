@@ -236,6 +236,10 @@ impl Home {
             let notice = Notice::new(Icon::Pause, title, TextId::NoticeLeftReopen);
             return Some(notice.with_button(TextId::ButtonContinue, Action::Continue));
         }
+        if self.not_hidden.is_some() {
+            let notice = Notice::error(TextId::NoticeNotSavedTitle, TextId::NoticeNotSaved);
+            return Some(notice.with_button(TextId::ButtonRetry, Action::Hide));
+        }
         let count = self.last_sync.incomplete;
         if count > self.last_sync.hidden {
             let title = TextId::NoticeIncompleteTitle { count };

@@ -114,14 +114,19 @@ impl Home {
         }
     }
 
-    /// Stops saying that the games of the notice are incomplete, until there is another one.
+    /// Stops saying that the games of the notice are incomplete, until there is another one. If they
+    /// could not be hidden before, it tries again with the same ones.
     pub(super) fn hide_incomplete(&mut self, cx: &mut Context<Self>) {
-        self.last_sync.hidden = self.last_sync.incomplete;
+        let games = self.not_hidden.take();
+        let games = games.unwrap_or_else(|| self.incomplete.clone());
+        if self.incomplete.iter().all(|game| games.contains(game)) {
+            self.last_sync.hidden = self.last_sync.incomplete;
+        }
         cx.notify();
-        let games = self.incomplete.clone();
+        let to_hide = games.clone();
         self.save(
-            move |library| library.hide_incomplete(Store::Steam, &games),
-            |_, _| {},
+            move |library| library.hide_incomplete(Store::Steam, &to_hide),
+            |home, not_saved| home.not_hidden = not_saved.then_some(games),
             cx,
         );
     }

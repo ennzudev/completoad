@@ -799,10 +799,7 @@ fn a_switch_that_is_not_saved_says_so(cx: &mut TestAppContext) {
         "Completoad could not save to your library. Check that there is space on the disk.";
     for switch in ["auto-sync", "use-steam"] {
         let mut app = App::open(cx, Some(KEY), up_to_date);
-        let nowhere = Some(PathBuf::from("a folder that is not there"));
-        let folder = (app.home).update(&mut app.cx, |home, _| {
-            std::mem::replace(&mut home.folder, nowhere)
-        });
+        let folder = app.cannot_save();
         app.click("menu-settings");
         app.click(switch);
         app.sees(&[not_saved]);

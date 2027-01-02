@@ -115,6 +115,8 @@ pub struct Home {
     last_sync: SyncState,
     /// The ids of the incomplete games that the notice counts. The shelf can already have more.
     incomplete: Vec<String>,
+    /// The ones that the person wanted to hide, if that could not be saved.
+    not_hidden: Option<Vec<String>>,
     images: Entity<CoverImages>,
     shelf: Entity<ShelfView>,
     /// The secrets that the person asked to see, for when they open the same game again.
@@ -299,6 +301,7 @@ impl Home {
             library: None,
             last_sync: SyncState::default(),
             incomplete: Vec::new(),
+            not_hidden: None,
             key: SavedKey::Reading,
             screen: Screen::Shelf,
             searching: None,
@@ -378,6 +381,7 @@ impl Home {
     fn has(&mut self, contents: Contents, cx: &mut Context<Self>) {
         self.last_sync = contents.last_sync;
         self.incomplete = contents.incomplete;
+        self.not_hidden = None;
         self.now = (self.connection.now)();
         self.shelf
             .update(cx, |view, cx| view.set(contents.shelf, cx));

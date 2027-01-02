@@ -5,7 +5,13 @@ use completoad_core::{
     steam,
 };
 
-use super::{super::sync::Done, *};
+use super::{
+    super::{
+        notice::{Stopped, Trouble},
+        sync::Done,
+    },
+    *,
+};
 
 const TAGS: [&str; 2] = ["es", "en"];
 
@@ -75,6 +81,14 @@ impl App {
         let steam = self.steam.clone();
         close(&mut self.cx);
         (self.home, self.cx) = open_in(&language, &mut self.cx, library, Some(folder), steam);
+    }
+
+    /// From now on, nothing that the person chooses is saved. It gives the folder that works.
+    pub(super) fn cannot_save(&mut self) -> Option<PathBuf> {
+        let nowhere = Some(PathBuf::from("a folder that is not there"));
+        self.home.update(&mut self.cx, |home, _| {
+            std::mem::replace(&mut home.folder, nowhere)
+        })
     }
 
     fn unlist_the_second_game(&mut self) {
@@ -530,6 +544,89 @@ fn hiding_the_incomplete_games_does_not_hide_the_ones_that_come_later(cx: &mut T
     app.does_not_see(&[one, two]);
     app.open_again();
     app.does_not_see(&[one, two]);
+}
+
+const NOT_SAVED: [&str; 2] = ["Could not save", "Check that there is space on the disk."];
+
+#[gpui::test]
+fn hiding_says_when_it_is_not_saved(cx: &mut TestAppContext) {
+    let incomplete = "1 incomplete game";
+    let one_incomplete = |steam: &FakeSteam| steam.answer("GetPlayerAchievements 2", 200, None, "");
+    let mut app = App::synced("en", cx);
+    app.sync_with(one_incomplete);
+    let folder = app.cannot_save();
+    app.click("notice-hide");
+    app.sees(&NOT_SAVED);
+    app.does_not_see(&[incomplete]);
+    let buttons = ["Search", "Shelf", "Try again", "Sync", "Settings"];
+    assert_eq!(app.buttons(), buttons);
+    app.click("notice-button");
+    app.sees(&NOT_SAVED);
+    assert!(app.steam.calls().is_empty(), "it only tries to hide them");
+
+    // What the library says now goes first, and there they are not hidden.
+    app.sync_with(one_incomplete);
+    app.sees(&[incomplete]);
+    app.does_not_see(&NOT_SAVED);
+
+    app.click("notice-hide");
+    app.sees(&NOT_SAVED);
+    app.home.update(&mut app.cx, |home, _| home.folder = folder);
+    app.click("notice-button");
+    app.does_not_see(&NOT_SAVED);
+    app.does_not_see(&[incomplete]);
+    app.open_again();
+    app.does_not_see(&[incomplete]);
+}
+
+/// Something else is being saved, so hiding them takes longer than the next sync.
+#[gpui::test]
+fn trying_to_hide_again_hides_the_same_games(cx: &mut TestAppContext) {
+    let (one, two) = ("1 incomplete game", "2 incomplete games");
+    let mut app = App::synced("en", cx);
+    app.sync_with(|steam| steam.answer("GetPlayerAchievements 2", 200, None, ""));
+    app.sees(&[one]);
+    let folder = app.cannot_save();
+    app.home.update(&mut app.cx, |home, cx| {
+        let before = cx.background_executor().timer(Duration::from_secs(30));
+        home.saving = cx.spawn(async move |_, _| before.await);
+    });
+    app.click("notice-hide");
+    app.sync_with(|steam| steam.answer("GetPlayerAchievements 1", 200, None, ""));
+    app.sees(&[two]);
+
+    app.cx.advance_clock(Duration::from_secs(30));
+    app.sees(&NOT_SAVED);
+    app.does_not_see(&[one, two]);
+    app.home.update(&mut app.cx, |home, _| home.folder = folder);
+    app.click("notice-button");
+    // The person has not seen one of them yet.
+    app.sees(&[two]);
+    app.does_not_see(&NOT_SAVED);
+    app.open_again();
+    app.sees(&[two]);
+    app.click("notice-hide");
+    app.does_not_see(&[one, two]);
+}
+
+/// What stopped the last sync matters more.
+#[gpui::test]
+fn hiding_that_is_not_saved_does_not_cover_what_goes_first(cx: &mut TestAppContext) {
+    let mut app = App::synced("en", cx);
+    app.sync_with(|steam| steam.answer("GetPlayerAchievements 2", 200, None, ""));
+    app.cannot_save();
+    app.click("notice-hide");
+    app.sees(&NOT_SAVED);
+    app.home.update(&mut app.cx, |home, cx| {
+        home.stopped = Some(Stopped {
+            trouble: Trouble::Offline,
+            left: 0,
+            is_check: false,
+        });
+        cx.notify();
+    });
+    app.sees(&["No internet"]);
+    app.does_not_see(&NOT_SAVED);
 }
 
 /// What the system has can also not be a key.
