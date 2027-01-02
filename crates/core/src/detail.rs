@@ -112,24 +112,7 @@ impl Detail {
             }));
         };
 
-        let mut missing = Vec::new();
-        let mut unlocked = Vec::new();
-        for achievement in library.achievements(game.id)? {
-            match achievement.progress {
-                Progress::Pending => missing.push(Missing::from(achievement)),
-                Progress::Unlocked { at } => unlocked.push(Unlocked {
-                    store_id: achievement.store_id,
-                    name: achievement.name,
-                    icon: achievement.icon,
-                    description: achievement.description,
-                    at,
-                }),
-            }
-        }
-        // The ones that are the same stay in the order of the store. `None` is less than anything.
-        missing.sort_by_key(|missing| Reverse(missing.rarity));
-        unlocked.sort_by_key(|unlocked| Reverse(unlocked.at));
-
+        let (missing, unlocked) = split(library.achievements(game.id)?);
         let is_unknown = |one: &Missing| matches!(one.description, Description::Unknown);
         Ok(Some(Self {
             needs_sync: game.in_library && missing.iter().any(is_unknown),
@@ -201,6 +184,28 @@ impl Missing {
         let percent = Decimal::divide(self.rarity?.into(), 10);
         Some(TextId::AchievementRarity { percent })
     }
+}
+
+/// What is missing and what the person has, each one in the order in which it is shown.
+pub(crate) fn split(achievements: Vec<Achievement>) -> (Vec<Missing>, Vec<Unlocked>) {
+    let mut missing = Vec::new();
+    let mut unlocked = Vec::new();
+    for achievement in achievements {
+        match achievement.progress {
+            Progress::Pending => missing.push(Missing::from(achievement)),
+            Progress::Unlocked { at } => unlocked.push(Unlocked {
+                store_id: achievement.store_id,
+                name: achievement.name,
+                icon: achievement.icon,
+                description: achievement.description,
+                at,
+            }),
+        }
+    }
+    // The ones that are the same stay in the order of the store. `None` is less than anything.
+    missing.sort_by_key(|missing| Reverse(missing.rarity));
+    unlocked.sort_by_key(|unlocked| Reverse(unlocked.at));
+    (missing, unlocked)
 }
 
 impl From<Achievement> for Missing {
