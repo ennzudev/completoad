@@ -11,6 +11,7 @@ mod game;
 mod key;
 mod menu;
 mod notice;
+mod pinned;
 mod search;
 mod settings;
 mod sync;
@@ -26,6 +27,7 @@ use completoad_core::{
     i18n::{TextId, Texts},
     library::{Library, SyncState, Theme, Timestamp},
     moment::TimeZone,
+    pinned::Pinned,
     steam::{Key, Profile, Transport},
 };
 use gpui::{
@@ -35,12 +37,16 @@ use gpui::{
 
 pub use menu::MENU_WIDTH;
 pub use sync::Cut;
-pub use view::{Style, accessible, around, button, cup, keep_focus, ring, section_title};
+pub use view::{
+    Style, accessible, around, button, cup, empty_button, keep_focus, not_saved, ring,
+    section_title,
+};
 
 use closed::Closed;
 use connect::{Back, Connect};
 use key::{KeyForm, SavedKey};
 use notice::Stopped;
+use pinned::MenuList;
 use search::Searching;
 use settings::Switch;
 use sync::{Ended, Syncing};
@@ -119,6 +125,9 @@ pub struct Home {
     not_hidden: Option<Vec<String>>,
     images: Entity<CoverImages>,
     shelf: Entity<ShelfView>,
+    /// The games that the person pinned, which everything that shows them reads from here.
+    pinned: Rc<Pinned>,
+    menu_list: MenuList,
     /// The secrets that the person asked to see, for when they open the same game again.
     revealed: Revealed,
     key: SavedKey,
@@ -286,6 +295,7 @@ impl Home {
         }
 
         let images = cx.new(|_| CoverImages::new(connection.covers.clone()));
+        cx.observe(&images, |_, _, cx| cx.notify()).detach();
         let shelf = cx.new(|cx| ShelfView::new(texts.clone(), images.clone(), cx));
         cx.subscribe_in(&shelf, window, |home, _, shelf::Open(game), window, cx| {
             home.open_game(game.clone(), None, window, cx);
@@ -293,6 +303,8 @@ impl Home {
         .detach();
         let mut home = Self {
             shelf,
+            pinned: Rc::default(),
+            menu_list: MenuList::new(cx),
             revealed: Revealed::default(),
             images,
             texts,
@@ -344,6 +356,7 @@ impl Home {
             Ok(Opened {
                 library,
                 contents,
+                pinned,
                 syncs_on_its_own,
                 uses_steam,
                 covers,
@@ -358,6 +371,7 @@ impl Home {
                     images.open(covers);
                 });
                 self.has(contents, cx);
+                self.set_pinned(pinned, cx);
                 self.show(Screen::Shelf, window, cx);
                 self.start_clock(window, cx);
                 self.read_key(None, window, cx);
@@ -467,6 +481,9 @@ impl Home {
         if self.searching.is_some() {
             return;
         }
+        if self.move_focus_in_menu(forward, window, cx) {
+            return;
+        }
         match &self.screen {
             Screen::Shelf => self
                 .shelf
@@ -476,6 +493,7 @@ impl Home {
             }
             _ => rows::focus_next(forward, window, cx),
         }
+        self.enter_menu_list(forward, window, cx);
     }
 
     /// The person pressed Enter in a field.

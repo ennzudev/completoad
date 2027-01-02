@@ -68,7 +68,7 @@ impl App {
         })
     }
 
-    fn bounds(&mut self, selector: &'static str) -> Bounds<Pixels> {
+    pub(super) fn bounds(&mut self, selector: &'static str) -> Bounds<Pixels> {
         self.cx.run_until_parked_with_frame();
         self.cx.debug_bounds(selector).expect("it is drawn")
     }

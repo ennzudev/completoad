@@ -33,12 +33,18 @@ impl Home {
                 cx,
             )
         });
-        cx.subscribe_in(&detail, window, |home, _, asked, window, cx| match asked {
-            Asked::Back => home.close_game(window, cx),
-            // What has the focus in the menu keeps it.
-            Asked::Leave => home.go_to(Screen::Shelf, window, cx),
-            Asked::Sync => home.run(Action::Sync, window, cx),
-        })
+        cx.subscribe_in(
+            &detail,
+            window,
+            |home, detail, asked, window, cx| match asked {
+                Asked::Back => home.close_game(window, cx),
+                // What has the focus in the menu keeps it.
+                Asked::Leave => home.go_to(Screen::Shelf, window, cx),
+                Asked::Pin => home.pin(detail, cx),
+                Asked::Unpin => home.unpin(detail, cx),
+                Asked::Sync => home.run(Action::Sync, window, cx),
+            },
+        )
         .detach();
         detail.update(cx, |detail, cx| detail.show_achievement(achievement, cx));
         window.focus(&detail.focus_handle(cx), cx);

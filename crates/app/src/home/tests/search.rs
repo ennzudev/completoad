@@ -545,7 +545,7 @@ fn closing_the_search_leaves_everything_as_it_was(cx: &mut TestAppContext) {
 
         // A secret of a game, which stays open.
         app.press("enter");
-        app.press("tab");
+        app.press("tab tab");
         let secret = app.focused();
         assert!(secret.as_deref().unwrap().starts_with("Secret, reveal"));
         close(&mut app, how);

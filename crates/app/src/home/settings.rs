@@ -1,6 +1,6 @@
 //! What the person can change.
 
-use std::mem;
+use std::{mem, path::Path};
 
 use completoad_core::{
     i18n::TextId,
@@ -14,7 +14,7 @@ use super::{
     Action, Home, SavedKey,
     key::KeyForm,
     notice::{Stopped, Trouble},
-    view::{Style, cup, ring, section_title},
+    view::{self, Style, cup, ring, section_title},
 };
 use crate::{colors::Colors, data};
 
@@ -138,20 +138,36 @@ impl Home {
         then: impl FnOnce(&mut Self, bool) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let Some(folder) = self.folder.clone() else {
-            return;
-        };
-        // In order, so the last one that the person chose is the one that stays.
-        let before = mem::replace(&mut self.saving, Task::ready(()));
-        self.saving = cx.spawn(async move |home, cx| {
-            before.await;
-            let save = async move { data::save(&folder, save) };
-            let result = cx.background_executor().spawn(save).await;
-            let _ = home.update(cx, |home, cx| {
+        self.in_library(
+            |folder| data::save(folder, save),
+            |home, result, _| {
                 if let Err(error) = &result {
                     eprintln!("Could not save what the person chose: {error}");
                 }
                 then(home, result.is_err());
+            },
+            cx,
+        );
+    }
+
+    /// Uses the library through another connection, one thing after the other. So the last one that
+    /// the person chose is the one that stays, and who reads finds everything that they chose.
+    pub(super) fn in_library<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&Path) -> T + Send + 'static,
+        then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        let before = mem::replace(&mut self.saving, Task::ready(()));
+        self.saving = cx.spawn(async move |home, cx| {
+            before.await;
+            let work = async move { work(&folder) };
+            let result = cx.background_executor().spawn(work).await;
+            let _ = home.update(cx, |home, cx| {
+                then(home, result, cx);
                 cx.notify();
             });
         });
@@ -244,16 +260,7 @@ impl Home {
         not_saved: bool,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let colors = Colors::of(cx);
-        not_saved.then(|| {
-            let text = self.with_bold_words(TextId::ProblemLibraryNotSaved, colors.error);
-            div()
-                .id(id)
-                .role(Role::Alert)
-                .text_size(px(14.))
-                .text_color(colors.muted)
-                .child(text)
-        })
+        not_saved.then(|| view::not_saved(id, &self.texts, &Colors::of(cx)))
     }
 
     fn switch(

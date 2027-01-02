@@ -68,8 +68,9 @@ impl Home {
         cx: &mut Context<Self>,
     ) {
         self.close_search(window, cx);
+        let is_open = self.is_open(&(game.store, game.store_id.clone()), cx);
         match &self.screen {
-            Screen::Game(detail) if detail.read(cx).id() == (game.store, game.store_id.clone()) => {
+            Screen::Game(detail) if is_open => {
                 detail.update(cx, |detail, cx| detail.show_achievement(achievement, cx));
             }
             _ => self.open_game(game.clone(), achievement, window, cx),

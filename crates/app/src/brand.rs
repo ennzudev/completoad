@@ -88,11 +88,16 @@ pub enum Icon {
     Offline,
     Back,
     Trophy,
+    Pinned,
+    /// The same, for what is already pinned.
+    PinnedFull,
     Minimize,
     Maximize,
     Restore,
     Close,
 }
+
+const PINNED: &str = include_str!("../assets/icons/pinned.svg");
 
 impl Icon {
     fn source(self) -> &'static [u8] {
@@ -106,6 +111,12 @@ impl Icon {
             Self::Offline => include_bytes!("../assets/icons/offline.svg"),
             Self::Back => include_bytes!("../assets/icons/back.svg"),
             Self::Trophy => include_bytes!("../assets/icons/trophy.svg"),
+            Self::Pinned => PINNED.as_bytes(),
+            Self::PinnedFull => {
+                static FULL: LazyLock<String> =
+                    LazyLock::new(|| PINNED.replace(r#"fill="none""#, r##"fill="#000""##));
+                FULL.as_bytes()
+            }
             Self::Minimize => include_bytes!("../assets/icons/minimize.svg"),
             Self::Maximize => include_bytes!("../assets/icons/maximize.svg"),
             Self::Restore => include_bytes!("../assets/icons/restore.svg"),

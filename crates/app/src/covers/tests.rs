@@ -574,14 +574,16 @@ fn an_image_that_several_places_need_is_only_once() {
     let shelf = vec![wanted(0, 140), wanted(1, 140), wanted(2, 140)];
     let detail = vec![wanted(1, 320), wanted(3, 320)];
     let search = vec![wanted(4, 28), wanted(3, 28)];
+    let menu = vec![wanted(5, 24), wanted(0, 24)];
     assert_eq!(
-        all_of(&[shelf, detail, search]),
+        all_of(&[shelf, detail, search, menu]),
         [
             wanted(4, 28),
             wanted(3, 320),
             wanted(1, 320),
             wanted(0, 140),
-            wanted(2, 140)
+            wanted(2, 140),
+            wanted(5, 24)
         ]
     );
 }

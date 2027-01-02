@@ -40,6 +40,15 @@ menu-syncing = Syncing
 menu-connect-store = Connect a store
 # How far a sync of the whole library is, next to menu-syncing.
 menu-check-progress = { $done } of { $total }
+# Goes before the list of the games that the person pinned.
+menu-pinned-games = Pinned games
+# One of them, as a screen reader says it. $count is how many achievements are missing.
+menu-pinned-game = { $count ->
+    [one] { $name }, { $count } achievement to go
+   *[other] { $name }, { $count } achievements to go
+}
+# Takes the place of the list.
+menu-pinned-empty = None yet.
 
 ## Search, which opens above any screen that has the menu.
 
@@ -259,6 +268,9 @@ games-incomplete =
 
 ## Buttons.
 
+# These two are in the screen of a game.
+button-pin = Pin
+button-unpin = Unpin
 button-cancel = Cancel
 button-sync = Sync
 button-check = Check

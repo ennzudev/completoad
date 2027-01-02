@@ -20,7 +20,10 @@ use crate::{
     brand::{self, Icon},
     colors::Colors,
     covers::{Place, Shown},
-    home::{MENU_WIDTH, Style, accessible, around, button, cup, keep_focus, ring, section_title},
+    home::{
+        MENU_WIDTH, Style, accessible, around, button, cup, empty_button, keep_focus, not_saved,
+        ring, section_title,
+    },
     scrollbar::scrollbar,
     shelf::{no_cover, progress_bar},
     title_bar,
@@ -72,7 +75,7 @@ impl DetailView {
     /// About how tall a row is.
     pub(super) fn height(&self, row: &Row) -> f32 {
         match row {
-            Row::Top => 230.,
+            Row::Top => 230. + if self.can_be_pinned() { 62. } else { 0. },
             Row::Jump => f32::from(JUMP) + AFTER_JUMP,
             Row::MissingTitle | Row::UnlockedTitle => 25. + self.space_above(row),
             Row::NeedsSync => 84.,
@@ -272,6 +275,11 @@ impl DetailView {
                 .child(self.text(text))
         });
         let has_notes = completed.is_some() || about.is_some();
+        let above_pin = match (&about, has_notes) {
+            (Some(_), _) => 12.,
+            (None, true) => 18.,
+            (None, false) => 22.,
+        };
         let notes = div()
             .flex()
             .flex_col()
@@ -287,6 +295,33 @@ impl DetailView {
             .child(self.facts(&colors))
             .children(progress)
             .when(has_notes, |top| top.child(notes))
+            .when(self.can_be_pinned(), |top| {
+                let problem = (self.pin.not_saved)
+                    .then(|| not_saved("pin-problem", &self.texts, &colors).max_w(px(536.)));
+                let button = div().flex().mt(px(above_pin)).mb(px(4.));
+                top.child(button.child(self.pin_button(cx)))
+                    .children(problem)
+            })
+    }
+
+    fn pin_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+        let colors = Colors::of(cx);
+        let (label, icon, style, color) = if self.is_pinned() {
+            let text = TextId::ButtonUnpin;
+            (text, Icon::PinnedFull, Style::Quiet, colors.text)
+        } else {
+            let text = TextId::ButtonPin;
+            (text, Icon::Pinned, Style::Main, colors.on_brand)
+        };
+        let label = self.texts.get(label);
+        empty_button("pin", label.clone(), style, true, &colors)
+            .when_some(self.handles.get(&Stop::Pin), |button, handle| {
+                button.track_focus(handle)
+            })
+            .gap(px(8.))
+            .child(brand::icon(icon, color).size(px(17.)))
+            .child(label)
+            .on_click(cx.listener(|view, _, _, cx| view.change_pin(cx)))
     }
 
     fn back(&self, colors: &Colors, cx: &Context<Self>) -> Stateful<Div> {
@@ -902,6 +937,7 @@ impl Render for DetailView {
         let space = f32::from(window_size.width - MENU_WIDTH);
         let cover = (f32::from(window_size.height) / 1.5).min(space * WIDEST_COVER);
         self.fit((space - cover - 2. * SIDE).max(1.), cx);
+        self.keep_focused(window);
         let near = self.images_near(window, cx);
         self.images.update(cx, |images, cx| {
             images.show(Place::Detail, near, window, cx)

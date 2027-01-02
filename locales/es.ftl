@@ -40,6 +40,15 @@ menu-syncing = Sincronizando
 menu-connect-store = Conectar una tienda
 # How far a sync of the whole library is, next to menu-syncing.
 menu-check-progress = { $done } de { $total }
+# Goes before the list of the games that the person pinned.
+menu-pinned-games = Juegos fijados
+# One of them, as a screen reader says it. $count is how many achievements are missing.
+menu-pinned-game = { $count ->
+    [one] { $name }, falta { $count } logro
+   *[other] { $name }, faltan { $count } logros
+}
+# Takes the place of the list.
+menu-pinned-empty = Todavía ninguno.
 
 ## Search, which opens above any screen that has the menu.
 
@@ -274,6 +283,9 @@ games-incomplete =
 
 ## Buttons.
 
+# These two are in the screen of a game.
+button-pin = Fijar
+button-unpin = Quitar de Fijados
 button-cancel = Cancelar
 button-sync = Sincronizar
 button-check = Revisar

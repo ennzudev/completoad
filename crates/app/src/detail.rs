@@ -52,6 +52,8 @@ pub enum Asked {
     Back,
     /// The same, because there is nothing to show about the game anymore.
     Leave,
+    Pin,
+    Unpin,
     Sync,
 }
 
@@ -84,6 +86,7 @@ pub struct DetailView {
     found: Option<String>,
     /// The same, once it is among the ones that are missing.
     marked: Option<String>,
+    pin: Pin,
     /// Whether a sync can start now.
     can_sync: bool,
     /// Whether those buttons keep the focus when they stop working.
@@ -101,7 +104,22 @@ pub struct DetailView {
     /// How tall the achievement that is seen in full was the last time.
     chosen_height: Pixels,
     handles: HashMap<Stop, FocusHandle>,
+    /// What has the focus. The list always draws its row, so the keyboard reaches it.
+    focused: Option<Stop>,
     edges: Edges,
+}
+
+/// What the button to pin the game says.
+#[derive(Default)]
+struct Pin {
+    /// Whether the game is pinned, as the window knows.
+    is_pinned: bool,
+    /// What the person asked for, until the library has it.
+    asked: Option<bool>,
+    /// How many times they asked, and the library did not answer yet.
+    waiting: u32,
+    /// Whether the last one could not be saved.
+    not_saved: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -148,6 +166,7 @@ enum Row {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Stop {
     Back,
+    Pin,
     ToMissing,
     ToUnlocked,
     Sync,
@@ -197,6 +216,7 @@ impl DetailView {
             chosen: None,
             found: None,
             marked: None,
+            pin: Pin::default(),
             can_sync: false,
             keeps_focus: false,
             rows: Vec::new(),
@@ -207,6 +227,7 @@ impl DetailView {
             grab: Grab::default(),
             chosen_height: px(78.),
             handles: HashMap::new(),
+            focused: None,
             edges: Edges::new(cx),
         };
         view.arrange(cx);
@@ -224,6 +245,42 @@ impl DetailView {
     pub fn allow_sync(&mut self, can_sync: bool, keeps_focus: bool) {
         self.can_sync = can_sync;
         self.keeps_focus = keeps_focus;
+    }
+
+    /// Says whether the game is among the pinned ones.
+    pub fn set_pinned(&mut self, is_pinned: bool) {
+        self.pin.is_pinned = is_pinned;
+    }
+
+    fn is_pinned(&self) -> bool {
+        self.pin.asked.unwrap_or(self.pin.is_pinned)
+    }
+
+    /// Only a game with something missing can be pinned.
+    fn can_be_pinned(&self) -> bool {
+        let detail = self.detail.as_ref().filter(|_| !self.is_unreadable);
+        detail.is_some_and(|detail| !detail.missing.is_empty())
+    }
+
+    /// Pins the game, or takes it out. The button says so at once, so that the next click does the
+    /// opposite.
+    fn change_pin(&mut self, cx: &mut Context<Self>) {
+        let pins = !self.is_pinned();
+        self.pin.asked = Some(pins);
+        self.pin.waiting += 1;
+        self.pin.not_saved = false;
+        cx.emit(if pins { Asked::Pin } else { Asked::Unpin });
+        cx.notify();
+    }
+
+    /// The library answered one of those.
+    pub fn pin_ended(&mut self, not_saved: bool, cx: &mut Context<Self>) {
+        self.pin.waiting = self.pin.waiting.saturating_sub(1);
+        self.pin.not_saved = not_saved;
+        if self.pin.waiting == 0 {
+            self.pin.asked = None;
+        }
+        cx.notify();
     }
 
     /// Reads the game again. What is on the screen stays until the library answers.
@@ -411,12 +468,35 @@ impl DetailView {
     fn estimate(&self, rows: impl IntoIterator<Item = usize>) {
         let rows = rows.into_iter().map(|index| {
             let row = &self.rows[index];
-            // The bar to jump is always drawn.
-            let stop = self.stops_of(row).find(|_| *row != Row::Jump);
-            let handle = stop.and_then(|stop| self.handles.get(&stop).cloned());
-            (index, self.height(row), handle)
+            (index, self.height(row), self.keeps(row))
         });
         rows::estimate(&self.list, rows);
+    }
+
+    /// The handle that keeps a row drawn: the one that has the focus, if the row has several.
+    fn keeps(&self, row: &Row) -> Option<FocusHandle> {
+        // The bar to jump is always drawn.
+        if *row == Row::Jump {
+            return None;
+        }
+        let mut stops = self.stops_of(row);
+        let first = stops.next()?;
+        let focused = stops.find(|stop| self.focused.as_ref() == Some(stop));
+        self.handles.get(&focused.unwrap_or(first)).cloned()
+    }
+
+    /// Tells the list which row has to be drawn even if nobody sees it.
+    fn keep_focused(&mut self, window: &Window) {
+        let mut handles = self.handles.iter();
+        let focused = handles.find(|(_, handle)| handle.is_focused(window));
+        let focused = focused.map(|(stop, _)| stop.clone());
+        if self.focused == focused {
+            return;
+        }
+        self.focused = focused;
+        let has_it = |(stop, row)| (self.focused.as_ref() == Some(&stop)).then_some(row);
+        let row = self.stops().into_iter().find_map(has_it);
+        self.estimate(row);
     }
 
     /// With another width, the list forgets how tall the rows are.
@@ -427,7 +507,10 @@ impl DetailView {
 
     fn stops_of(&self, row: &Row) -> impl Iterator<Item = Stop> + use<> {
         let stops = match row {
-            Row::Top => vec![Stop::Back],
+            Row::Top => {
+                let pin = self.can_be_pinned().then_some(Stop::Pin);
+                [Stop::Back].into_iter().chain(pin).collect()
+            }
             Row::Jump => vec![Stop::ToMissing, Stop::ToUnlocked],
             Row::NeedsSync | Row::NotBroughtIn => vec![Stop::Sync],
             Row::Unreadable => vec![Stop::OpenAgain],

@@ -25,16 +25,16 @@ pub const MENU_WIDTH: Pixels = px(252.);
 const TURN: Duration = Duration::from_secs(1);
 
 /// The colors of the menu that do not depend on the theme.
-struct Dark {
-    text: Rgba,
-    muted: Rgba,
-    line: Rgba,
+pub struct Dark {
+    pub text: Rgba,
+    pub muted: Rgba,
+    pub line: Rgba,
     notice: Rgba,
-    hover: Rgba,
+    pub hover: Rgba,
     error: Rgba,
 }
 
-fn dark() -> Dark {
+pub fn dark() -> Dark {
     Dark {
         text: rgb(0xf1fbdc),
         muted: rgb(0xa9c4ad),
@@ -98,10 +98,11 @@ impl Home {
             )
             .children(search)
             .child(shelf)
-            .child(div().flex_1())
-            .children(notice)
+            .child(self.pinned_in_menu(cx))
+            .children(notice.map(|notice| notice.flex_none()))
             .child(
                 div()
+                    .flex_none()
                     .mt(px(8.))
                     .pt(px(8.))
                     .border_t_1()
@@ -223,6 +224,7 @@ impl Home {
             .flex()
             .items_center()
             .gap(px(11.))
+            .flex_none()
             .h(px(38.))
             .px(px(10.))
             .rounded(px(7.))
@@ -357,7 +359,7 @@ impl Home {
     }
 }
 
-fn menu_background(colors: &Colors) -> Rgba {
+pub fn menu_background(colors: &Colors) -> Rgba {
     if colors.dark {
         colors.panel
     } else {

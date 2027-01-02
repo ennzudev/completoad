@@ -3,6 +3,7 @@
 use crate::{
     detail::{Missing, split},
     library::{Error, Library, Store},
+    shelf::{Note, ShelfGame},
 };
 
 /// Every pinned game, in the order in which they were pinned.
@@ -21,6 +22,8 @@ pub struct PinnedGame {
     pub has_left: bool,
     /// Whether what is missing came out after the person completed the game.
     pub is_new: bool,
+    /// How many achievements the person has.
+    pub unlocked: u32,
     /// In the same order as in [`crate::detail::Detail`]. There is always one.
     pub missing: Vec<Missing>,
 }
@@ -29,7 +32,7 @@ impl Pinned {
     pub fn read(library: &Library) -> Result<Self, Error> {
         let games = library.pinned_games()?.into_iter();
         let games = games.map(|(game, achievements)| {
-            let (missing, _) = split(achievements);
+            let (missing, unlocked) = split(achievements);
             PinnedGame {
                 store: game.store,
                 store_id: game.store_id,
@@ -37,6 +40,7 @@ impl Pinned {
                 cover: game.cover,
                 has_left: !game.in_library,
                 is_new: game.medal.is_some(),
+                unlocked: unlocked.len() as u32,
                 missing,
             }
         });
@@ -55,5 +59,17 @@ impl PinnedGame {
     /// How many achievements are missing.
     pub fn count(&self) -> u32 {
         self.missing.len() as u32
+    }
+
+    /// The same game, as the shelf has it.
+    pub fn in_shelf(&self) -> ShelfGame {
+        ShelfGame {
+            store: self.store,
+            store_id: self.store_id.clone(),
+            name: self.name.clone(),
+            cover: self.cover.clone(),
+            progress: Some((self.unlocked, self.unlocked + self.count())),
+            note: self.has_left.then_some(Note::LeftLibrary),
+        }
     }
 }

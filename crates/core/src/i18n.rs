@@ -256,6 +256,9 @@ text_ids! {
     MenuSyncing => "menu-syncing",
     MenuCheckProgress { done, total } => "menu-check-progress",
     MenuConnectStore => "menu-connect-store",
+    MenuPinnedGames => "menu-pinned-games",
+    MenuPinnedGame { name: String, count } => "menu-pinned-game",
+    MenuPinnedEmpty => "menu-pinned-empty",
 
     SearchField => "search-field",
     SearchShortcut => "search-shortcut",
@@ -365,6 +368,8 @@ text_ids! {
     GamesLeft { count } => "games-left",
     GamesIncomplete { count } => "games-incomplete",
 
+    ButtonPin => "button-pin",
+    ButtonUnpin => "button-unpin",
     ButtonCancel => "button-cancel",
     ButtonSync => "button-sync",
     ButtonCheck => "button-check",

@@ -12,6 +12,7 @@ use completoad_core::{
     covers::Covers,
     detail::Detail,
     library::{self, Library, Store, SyncState, Theme},
+    pinned::Pinned,
     search::Search,
     shelf::Shelf,
 };
@@ -38,6 +39,7 @@ pub enum Problem {
 pub struct Opened {
     pub library: Library,
     pub contents: Contents,
+    pub pinned: Pinned,
     pub theme: Theme,
     pub syncs_on_its_own: bool,
     pub uses_steam: bool,
@@ -99,6 +101,7 @@ fn open(folder: Option<&Path>) -> Result<Opened, Box<dyn Error>> {
     let library = Library::open(&folder.join(LIBRARY_FILE))?;
     let contents = Contents::read(&library)?;
     Ok(Opened {
+        pinned: Pinned::read(&library)?,
         theme: library.theme()?,
         syncs_on_its_own: library.syncs_on_its_own()?,
         uses_steam: library.uses(Store::Steam)?,
@@ -138,6 +141,15 @@ pub fn read_search(folder: Option<&Path>) -> Result<Search, Unreadable> {
     };
     read().map_err(|error| {
         eprintln!("Could not read the library: {error}");
+        Unreadable
+    })
+}
+
+/// Reads the pinned games, also through another connection.
+pub fn read_pinned(folder: &Path) -> Result<Pinned, Unreadable> {
+    let read = || Pinned::read(&Library::open(&folder.join(LIBRARY_FILE))?);
+    read().map_err(|error| {
+        eprintln!("Could not read the pinned games: {error}");
         Unreadable
     })
 }

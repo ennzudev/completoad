@@ -684,8 +684,25 @@ pub fn no_cover(name: &str, store_id: &str, width: f32, gray: bool) -> Div {
         .child(div().min_w_0().child(name.to_owned()))
 }
 
+/// A cover so small that its name would not be read. `waiting` is its color until it arrives.
+pub fn small_cover(shown: Shown, store_id: &str, has_left: bool, waiting: Rgba) -> Div {
+    let cover = div().flex_none().rounded(px(3.));
+    let cover = match shown {
+        Shown::Image(image) => cover.child(
+            img(image)
+                .size_full()
+                .rounded(px(3.))
+                .object_fit(ObjectFit::Cover)
+                .grayscale(has_left),
+        ),
+        Shown::NotYet => cover.bg(waiting),
+        Shown::Nothing => cover.child(plain_cover(store_id, has_left).rounded(px(3.))),
+    };
+    cover.when(has_left, |cover| cover.opacity(0.42))
+}
+
 /// A color, which is always the same one for the same game.
-pub fn plain_cover(store_id: &str, gray: bool) -> Div {
+fn plain_cover(store_id: &str, gray: bool) -> Div {
     let color = rgb(color_of(store_id));
     let color = if gray {
         gpui::Hsla::from(color).grayscale()

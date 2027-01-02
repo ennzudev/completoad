@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use completoad_core::i18n::TextId;
+use completoad_core::i18n::{TextId, Texts};
 use gpui::{
     BoxShadow, Context, Div, ElementId, FontWeight, HighlightStyle, Rgba, Role, SharedString,
     Stateful, StyledText, Svg, Text, Window, div, prelude::*, px, relative, svg,
@@ -34,6 +34,7 @@ const CUP: &[u8] = include_bytes!("../../assets/steam-cup.svg");
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::of(cx);
+        self.show_images_of_menu(window, cx);
         let content = match &self.screen {
             Screen::Closed(closed) => self.closed(closed, cx),
             Screen::Connect(connect) => self.connect_screen(connect, cx),
@@ -48,7 +49,11 @@ impl Render for Home {
             Screen::Game(detail) => {
                 let detail = detail.clone();
                 let (can_sync, keeps_focus) = (self.can_run(Action::Sync), self.keeps_focus());
-                detail.update(cx, |detail, _| detail.allow_sync(can_sync, keeps_focus));
+                let is_pinned = self.is_pinned(&detail.read(cx).id());
+                detail.update(cx, |detail, _| {
+                    detail.allow_sync(can_sync, keeps_focus);
+                    detail.set_pinned(is_pinned);
+                });
                 // Its cover goes up to the top of the window.
                 let detail = div().flex_1().min_w_0().h_full().child(detail);
                 div().size_full().flex().child(self.menu(cx)).child(detail)
@@ -215,24 +220,48 @@ impl Home {
 
     /// A text that can have some words between `**`.
     pub(super) fn with_bold_words(&self, text: TextId, bold_color: Rgba) -> Stateful<Div> {
-        let (text, bold) = with_bold(&self.texts.get(text));
-        let style = HighlightStyle {
-            color: Some(bold_color.into()),
-            font_weight: Some(FontWeight::SEMIBOLD),
-            ..Default::default()
-        };
-        div()
-            .id(SharedString::from(text.clone()))
-            .role(Role::Label)
-            .aria_label(text.clone())
-            .child(
-                StyledText::new(text).with_highlights(bold.into_iter().map(|word| (word, style))),
-            )
+        with_bold_words(&self.texts.get(text), bold_color)
     }
+}
+
+fn with_bold_words(text: &str, bold_color: Rgba) -> Stateful<Div> {
+    let (text, bold) = with_bold(text);
+    let style = HighlightStyle {
+        color: Some(bold_color.into()),
+        font_weight: Some(FontWeight::SEMIBOLD),
+        ..Default::default()
+    };
+    div()
+        .id(SharedString::from(text.clone()))
+        .role(Role::Label)
+        .aria_label(text.clone())
+        .child(StyledText::new(text).with_highlights(bold.into_iter().map(|word| (word, style))))
+}
+
+/// Says that the library did not take what the person chose.
+pub fn not_saved(id: &'static str, texts: &Texts, colors: &Colors) -> Stateful<Div> {
+    let text = texts.get(TextId::ProblemLibraryNotSaved);
+    div()
+        .id(id)
+        .role(Role::Alert)
+        .text_size(px(14.))
+        .text_color(colors.muted)
+        .child(with_bold_words(&text, colors.error))
 }
 
 /// How a button looks, and what the keyboard and a screen reader know about it.
 pub fn button(
+    id: &'static str,
+    label: String,
+    style: Style,
+    is_on: bool,
+    colors: &Colors,
+) -> Stateful<Div> {
+    empty_button(id, label.clone(), style, is_on, colors).child(label)
+}
+
+/// The same, for whoever puts something else beside its text. `label` is what a screen reader says.
+pub fn empty_button(
     id: &'static str,
     label: String,
     style: Style,
@@ -248,7 +277,7 @@ pub fn button(
         .id(id)
         .debug_selector(|| id.to_owned())
         .role(Role::Button)
-        .aria_label(label.clone())
+        .aria_label(label)
         .flex_none()
         .min_h(px(36.))
         .flex()
@@ -260,7 +289,6 @@ pub fn button(
         .text_color(color)
         .font_weight(FontWeight::SEMIBOLD)
         .line_height(relative(1.3))
-        .child(label)
         .when(!is_on, |button| button.aria_disabled(true).opacity(0.55))
         .when(is_on, |button| {
             keep_focus(button.focusable(), colors)
