@@ -119,16 +119,33 @@ impl Home {
     pub(super) fn hide_incomplete(&mut self, cx: &mut Context<Self>) {
         let games = self.not_hidden.take();
         let games = games.unwrap_or_else(|| self.incomplete.clone());
-        if self.incomplete.iter().all(|game| games.contains(game)) {
-            self.last_sync.hidden = self.last_sync.incomplete;
-        }
+        self.hidden.extend(games.iter().cloned());
+        self.leave_hidden();
         cx.notify();
         let to_hide = games.clone();
         self.save(
             move |library| library.hide_incomplete(Store::Steam, &to_hide),
-            |home, not_saved| home.not_hidden = not_saved.then_some(games),
+            |home, not_saved| {
+                if not_saved {
+                    home.hidden.retain(|game| !games.contains(game));
+                    home.not_hidden = Some(games);
+                } else {
+                    home.not_hidden = None;
+                }
+            },
             cx,
         );
+    }
+
+    /// The notice does not come back until there is a game that the person has not hidden.
+    pub(super) fn leave_hidden(&mut self) {
+        if self
+            .incomplete
+            .iter()
+            .all(|game| self.hidden.contains(game))
+        {
+            self.last_sync.hidden = self.last_sync.incomplete;
+        }
     }
 
     /// Saves something even if a sync has the library, and then says whether it could not.

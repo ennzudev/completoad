@@ -5,6 +5,7 @@ use gpui::{Bounds, Pixels, px};
 
 use super::{
     alone::{LIST, OFFLINE, achievements_of, up_to_date},
+    closed_menu::SWITCH,
     *,
 };
 
@@ -417,6 +418,45 @@ fn trying_again_continues_a_check_that_is_halfway(cx: &mut TestAppContext) {
         fail(&mut app);
         app.sees(&[title, "Try again"]);
         trying_again_ends_the_check(&mut app, case);
+    }
+}
+
+/// Whoever continues it, it is still the one that asks about every game.
+#[gpui::test]
+fn a_check_that_another_sync_continues_says_how_far_it_is(cx: &mut TestAppContext) {
+    for is_on_its_own in [false, true] {
+        let mut app = App::alone(cx);
+        app.click("menu-settings");
+        app.minutes_pass(5);
+        app.steam.fail("GetGameAchievements 2", Failure::Offline);
+        app.click("check");
+        app.sees(&["It stopped halfway. 1 of 2 games to go."]);
+        app.steam.works("GetGameAchievements 2");
+
+        app.steam.list();
+        app.meanwhile("GetGameAchievements 2", move |app| {
+            app.sees(&["Checking 1 of 2 games"]);
+            let beside = Some("1 of 2".to_owned());
+            assert_eq!(app.beside_sync(), ("Syncing".to_owned(), beside));
+            app.press(SWITCH);
+            app.point_at("menu-sync");
+            // One that nobody asked for leaves what there was to tell.
+            let name = if is_on_its_own {
+                "1 of 2 games to go"
+            } else {
+                "Syncing, 1 of 2"
+            };
+            assert!(app.is_named(name), "{name}");
+            app.press(SWITCH);
+        });
+        if is_on_its_own {
+            // There was no connection, so it does not wait for long.
+            app.minutes_pass(5);
+        } else {
+            app.click("menu-sync");
+        }
+        app.it_happened();
+        app.sees(&["Last check: now"]);
     }
 }
 

@@ -10,6 +10,7 @@ use super::{
         notice::{Stopped, Trouble},
         sync::Done,
     },
+    closed_menu::SWITCH,
     *,
 };
 
@@ -553,6 +554,65 @@ fn hiding_the_incomplete_games_does_not_hide_the_ones_that_come_later(cx: &mut T
     app.does_not_see(&[one, two]);
     app.open_again();
     app.does_not_see(&[one, two]);
+}
+
+/// What a sync reads from the library when it ends can arrive after the person hides the games, and
+/// before that is saved.
+#[gpui::test]
+fn the_games_stay_hidden_when_a_sync_read_them_before(cx: &mut TestAppContext) {
+    let (one, two) = ("1 incomplete game", "2 incomplete games");
+    let fails = |game: &'static str| move |steam: &FakeSteam| steam.answer(game, 200, None, "");
+    let (first, second) = ("GetPlayerAchievements 1", "GetPlayerAchievements 2");
+    let read = |app: &mut App| {
+        app.home.update(&mut app.cx, |home, _| {
+            Contents::read(home.library.as_ref().unwrap()).unwrap()
+        })
+    };
+    let arrives = |app: &mut App, contents: Contents| {
+        app.home.update(&mut app.cx, |home, cx| {
+            home.has(contents, cx);
+            cx.notify();
+        });
+    };
+    // Only the closed menu has a dot.
+    let says_nothing = |app: &mut App| {
+        app.does_not_see(&[one, two]);
+        app.press(SWITCH);
+        assert_eq!(app.dot(), None);
+        app.press(SWITCH);
+    };
+
+    let mut app = App::synced("en", cx);
+    app.sync_with(fails(second));
+    app.sees(&[one]);
+    let before = read(&mut app);
+    app.click("notice-hide");
+    arrives(&mut app, before);
+    says_nothing(&mut app);
+
+    // There is another one, which counts with the one before.
+    app.sync_with(fails(first));
+    app.sees(&[two]);
+    let before = read(&mut app);
+    app.click("notice-hide");
+    arrives(&mut app, before);
+    says_nothing(&mut app);
+
+    // One of them arrives, and the other one is still hidden.
+    app.sync_with(|steam| steam.works(second));
+    says_nothing(&mut app);
+
+    // It is a new one if it fails again.
+    app.sync_with(fails(second));
+    app.sees(&[two]);
+
+    // And the same with one that could not be saved.
+    app.cannot_save();
+    app.click("notice-hide");
+    app.sees(&NOT_SAVED);
+    let now = read(&mut app);
+    arrives(&mut app, now);
+    app.sees(&[two]);
 }
 
 pub(super) const NOT_SAVED: [&str; 2] =

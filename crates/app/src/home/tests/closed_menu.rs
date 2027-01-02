@@ -17,7 +17,7 @@ use super::{
     *,
 };
 
-const SWITCH: &str = if cfg!(target_os = "macos") {
+pub(super) const SWITCH: &str = if cfg!(target_os = "macos") {
     "cmd-b"
 } else {
     "ctrl-b"
@@ -54,13 +54,13 @@ impl App {
     }
 
     /// Whether the name of a button is written beside it.
-    fn is_named(&mut self, name: &str) -> bool {
+    pub(super) fn is_named(&mut self, name: &str) -> bool {
         self.cx.run_until_parked_with_frame();
         let selector = format!("name {name}").leak();
         self.cx.debug_bounds(selector).is_some()
     }
 
-    fn point_at(&mut self, selector: &'static str) {
+    pub(super) fn point_at(&mut self, selector: &'static str) {
         let at = self.bounds(selector).center();
         self.move_cursor_to(at);
     }
@@ -76,7 +76,7 @@ impl App {
     }
 
     /// Whether the dot of the icon to sync says that there is a problem. `None` without a dot.
-    fn dot(&mut self) -> Option<bool> {
+    pub(super) fn dot(&mut self) -> Option<bool> {
         let dots = [("menu-dot", false), ("menu-dot-error", true)];
         let mut dots = dots.into_iter().filter(|(dot, _)| self.is_drawn(dot));
         dots.next().map(|(_, is_error)| is_error)

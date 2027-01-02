@@ -21,7 +21,7 @@ mod view;
 #[cfg(test)]
 pub mod tests;
 
-use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+use std::{collections::HashSet, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use completoad_core::{
     covers::Download,
@@ -137,6 +137,9 @@ pub struct Home {
     last_sync: SyncState,
     /// The ids of the incomplete games that the notice counts. The shelf can already have more.
     incomplete: Vec<String>,
+    /// The ones that the person hid since the window opened. What a sync read from the library before
+    /// they were saved does not say it.
+    hidden: HashSet<String>,
     /// The ones that the person wanted to hide, if that could not be saved.
     not_hidden: Option<Vec<String>>,
     images: Entity<CoverImages>,
@@ -374,6 +377,7 @@ impl Home {
             library: None,
             last_sync: SyncState::default(),
             incomplete: Vec::new(),
+            hidden: HashSet::new(),
             not_hidden: None,
             key: SavedKey::Reading,
             screen: Screen::Shelf,
@@ -459,6 +463,9 @@ impl Home {
         self.last_sync = contents.last_sync;
         self.incomplete = contents.incomplete;
         self.not_hidden = None;
+        // One that arrived is a new one if it fails again.
+        self.hidden.retain(|game| self.incomplete.contains(game));
+        self.leave_hidden();
         self.now = (self.connection.now)();
         self.shelf
             .update(cx, |view, cx| view.set(contents.shelf, cx));
