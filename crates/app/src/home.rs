@@ -11,21 +11,24 @@ mod game;
 mod key;
 mod menu;
 mod notice;
+mod pinned;
 mod search;
 mod settings;
+mod strip;
 mod sync;
 mod view;
 
 #[cfg(test)]
 pub mod tests;
 
-use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+use std::{collections::HashSet, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use completoad_core::{
     covers::Download,
     i18n::{TextId, Texts},
     library::{Library, SyncState, Theme, Timestamp},
     moment::TimeZone,
+    pinned::Pinned,
     steam::{Key, Profile, Transport},
 };
 use gpui::{
@@ -33,23 +36,29 @@ use gpui::{
     prelude::*,
 };
 
-pub use menu::MENU_WIDTH;
+pub use menu::menu_width;
 pub use sync::Cut;
-pub use view::{Style, accessible, around, button, cup, keep_focus, ring, section_title};
+pub use view::{
+    Style, accessible, around, button, cup, empty_button, keep_focus, not_saved, ring,
+    section_title,
+};
 
 use closed::Closed;
 use connect::{Back, Connect};
 use key::{KeyForm, SavedKey};
 use notice::Stopped;
+use pinned::MenuList;
 use search::Searching;
 use settings::Switch;
+use strip::Strip;
 use sync::{Ended, Syncing};
 
 use crate::{
     colors::Colors,
-    covers::CoverImages,
+    covers::{CoverImages, Place},
     data::{Contents, Opened, Problem},
     detail::{DetailView, Revealed},
+    pinned::{Asked, PinnedView},
     rows::{self, Move},
     shelf::{self, ShelfView},
     text_field::{self, TextField, shortcut},
@@ -58,7 +67,17 @@ use crate::{
 /// Where Steam gives a person their key.
 const KEY_PAGE: &str = "https://steamcommunity.com/dev/apikey";
 
-actions!(home, [FocusNext, FocusPrevious, CloseGame, OpenSearch]);
+actions!(
+    home,
+    [
+        FocusNext,
+        FocusPrevious,
+        CloseGame,
+        CloseNotice,
+        OpenSearch,
+        SwitchMenu
+    ]
+);
 
 /// Moves the list of the screen with the keyboard.
 #[derive(Clone, PartialEq, gpui::Action)]
@@ -71,11 +90,12 @@ pub struct Scroll(pub Move);
 pub struct ChooseBeside(pub bool);
 
 pub fn key_bindings() -> impl IntoIterator<Item = KeyBinding> {
-    let scroll = |key, to| KeyBinding::new(key, Scroll(to), Some("Shelf || Game"));
+    let scroll = |key, to| KeyBinding::new(key, Scroll(to), Some("Shelf || Pinned || Game"));
     [
         KeyBinding::new("tab", FocusNext, None),
         KeyBinding::new("shift-tab", FocusPrevious, None),
         KeyBinding::new(shortcut!("k"), OpenSearch, None),
+        KeyBinding::new(shortcut!("b"), SwitchMenu, None),
         scroll("up", Move::Up),
         scroll("down", Move::Down),
         scroll("pageup", Move::PageUp),
@@ -85,6 +105,8 @@ pub fn key_bindings() -> impl IntoIterator<Item = KeyBinding> {
         KeyBinding::new("left", ChooseBeside(false), Some("Game")),
         KeyBinding::new("right", ChooseBeside(true), Some("Game")),
         KeyBinding::new("escape", CloseGame, Some("Game")),
+        // After the one of the game, so that it goes first.
+        KeyBinding::new("escape", CloseNotice, Some("Notice")),
     ]
 }
 
@@ -115,10 +137,20 @@ pub struct Home {
     last_sync: SyncState,
     /// The ids of the incomplete games that the notice counts. The shelf can already have more.
     incomplete: Vec<String>,
+    /// The ones that the person hid since the window opened. What a sync read from the library before
+    /// they were saved does not say it.
+    hidden: HashSet<String>,
     /// The ones that the person wanted to hide, if that could not be saved.
     not_hidden: Option<Vec<String>>,
     images: Entity<CoverImages>,
     shelf: Entity<ShelfView>,
+    /// The games that the person pinned, which everything that shows them reads from here.
+    pinned: Rc<Pinned>,
+    menu_list: MenuList,
+    strip: Strip,
+    pinned_screen: Entity<PinnedView>,
+    /// The last one that was open.
+    last_games: Games,
     /// The secrets that the person asked to see, for when they open the same game again.
     revealed: Revealed,
     key: SavedKey,
@@ -160,9 +192,33 @@ enum Screen {
     /// The library did not open.
     Closed(Closed),
     Shelf,
+    Pinned,
     Settings,
     Connect(Connect),
     Game(Entity<DetailView>),
+}
+
+/// A screen with games, where someone goes back from one of them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Games {
+    Shelf,
+    Pinned,
+}
+
+impl Games {
+    fn screen(self) -> Screen {
+        match self {
+            Self::Shelf => Screen::Shelf,
+            Self::Pinned => Screen::Pinned,
+        }
+    }
+
+    fn name(self) -> TextId {
+        match self {
+            Self::Shelf => TextId::MenuShelf,
+            Self::Pinned => TextId::MenuPinned,
+        }
+    }
 }
 
 /// What each button does.
@@ -170,6 +226,7 @@ enum Screen {
 enum Action {
     Search,
     ShowShelf,
+    ShowPinned,
     ShowSettings,
     /// Opens the screen that connects Steam, from the shelf.
     ConnectSteam,
@@ -215,6 +272,7 @@ impl Action {
         match self {
             Self::Search => ("menu-search", TextId::SearchField),
             Self::ShowShelf => ("menu-shelf", TextId::MenuShelf),
+            Self::ShowPinned => ("menu-pinned", TextId::MenuPinned),
             Self::ShowSettings => ("menu-settings", TextId::MenuSettings),
             Self::ConnectSteam => ("connect-steam", TextId::ButtonConnectSteam),
             Self::OpenConnect => ("open-connect", TextId::ButtonConnect),
@@ -286,14 +344,32 @@ impl Home {
         }
 
         let images = cx.new(|_| CoverImages::new(connection.covers.clone()));
+        cx.observe(&images, |_, _, cx| cx.notify()).detach();
         let shelf = cx.new(|cx| ShelfView::new(texts.clone(), images.clone(), cx));
         cx.subscribe_in(&shelf, window, |home, _, shelf::Open(game), window, cx| {
             home.open_game(game.clone(), None, window, cx);
         })
         .detach();
+        let revealed = Revealed::default();
+        let pinned_screen =
+            cx.new(|cx| PinnedView::new(texts.clone(), images.clone(), revealed.clone(), cx));
+        cx.subscribe_in(
+            &pinned_screen,
+            window,
+            |home, _, asked, window, cx| match asked {
+                Asked::Open(game) => home.open_game(game.clone(), None, window, cx),
+                Asked::ShowShelf => home.show(Screen::Shelf, window, cx),
+            },
+        )
+        .detach();
         let mut home = Self {
             shelf,
-            revealed: Revealed::default(),
+            pinned: Rc::default(),
+            menu_list: MenuList::new(cx),
+            strip: Strip::new(cx),
+            pinned_screen,
+            last_games: Games::Shelf,
+            revealed,
             images,
             texts,
             folder,
@@ -301,6 +377,7 @@ impl Home {
             library: None,
             last_sync: SyncState::default(),
             incomplete: Vec::new(),
+            hidden: HashSet::new(),
             not_hidden: None,
             key: SavedKey::Reading,
             screen: Screen::Shelf,
@@ -344,11 +421,14 @@ impl Home {
             Ok(Opened {
                 library,
                 contents,
+                pinned,
                 syncs_on_its_own,
                 uses_steam,
+                menu_is_open,
                 covers,
                 ..
             }) => {
+                menu::set_open(menu_is_open, cx);
                 self.library = Some(library);
                 self.syncs_on_its_own = Switch::new(syncs_on_its_own);
                 self.uses_steam = Switch::new(uses_steam);
@@ -358,6 +438,7 @@ impl Home {
                     images.open(covers);
                 });
                 self.has(contents, cx);
+                self.set_pinned(pinned, cx);
                 self.show(Screen::Shelf, window, cx);
                 self.start_clock(window, cx);
                 self.read_key(None, window, cx);
@@ -382,6 +463,9 @@ impl Home {
         self.last_sync = contents.last_sync;
         self.incomplete = contents.incomplete;
         self.not_hidden = None;
+        // One that arrived is a new one if it fails again.
+        self.hidden.retain(|game| self.incomplete.contains(game));
+        self.leave_hidden();
         self.now = (self.connection.now)();
         self.shelf
             .update(cx, |view, cx| view.set(contents.shelf, cx));
@@ -399,18 +483,42 @@ impl Home {
     /// Changes the screen from the menu, whose buttons keep the focus.
     fn go_to(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.screen, Screen::Game(_)) {
-            self.forget_images_of_game(window, cx);
+            self.forget_images_of(Place::Detail, window, cx);
+        }
+        // Someone who comes back from a game finds them there.
+        if !matches!(screen, Screen::Pinned | Screen::Game(_)) {
+            self.forget_images_of(Place::Pinned, window, cx);
+        }
+        match screen {
+            Screen::Shelf => self.last_games = Games::Shelf,
+            Screen::Pinned => self.last_games = Games::Pinned,
+            _ => {}
         }
         self.screen = screen;
+        self.close_notice(window, cx);
         cx.notify();
+    }
+
+    fn has_menu(&self) -> bool {
+        matches!(
+            self.screen,
+            Screen::Shelf | Screen::Pinned | Screen::Settings | Screen::Game(_)
+        )
     }
 
     /// What had the focus is not there anymore, and the keyboard does nothing until something has it.
     fn recover_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.strip_keeps_focus(window, cx) {
+            return;
+        }
         let handle = match &self.screen {
-            Screen::Game(detail) => detail.focus_handle(cx),
-            _ => self.focus_handle.clone(),
+            Screen::Game(detail) => Some(detail.focus_handle(cx)),
+            Screen::Pinned => {
+                (self.pinned_screen).update(cx, |pinned, _| pinned.next_focus(window))
+            }
+            _ => None,
         };
+        let handle = handle.unwrap_or_else(|| self.focus_handle.clone());
         self.focus(handle, window, cx);
     }
 
@@ -467,15 +575,22 @@ impl Home {
         if self.searching.is_some() {
             return;
         }
+        if self.move_focus_in_menu(forward, window, cx) {
+            return;
+        }
         match &self.screen {
             Screen::Shelf => self
                 .shelf
                 .update(cx, |shelf, cx| shelf.move_focus(forward, window, cx)),
+            Screen::Pinned => {
+                (self.pinned_screen).update(cx, |pinned, cx| pinned.move_focus(forward, window, cx))
+            }
             Screen::Game(detail) => {
                 detail.update(cx, |detail, cx| detail.move_focus(forward, window, cx));
             }
             _ => rows::focus_next(forward, window, cx),
         }
+        self.enter_menu_list(forward, window, cx);
     }
 
     /// The person pressed Enter in a field.
@@ -483,7 +598,7 @@ impl Home {
         match self.screen {
             Screen::Connect(_) => self.connect(window, cx),
             Screen::Settings => self.change_key(window, cx),
-            Screen::Shelf | Screen::Closed(_) | Screen::Game(_) => {}
+            Screen::Shelf | Screen::Pinned | Screen::Closed(_) | Screen::Game(_) => {}
         }
     }
 
@@ -491,6 +606,7 @@ impl Home {
         match action {
             Action::Search => self.open_search(window, cx),
             Action::ShowShelf => self.go_to(Screen::Shelf, window, cx),
+            Action::ShowPinned => self.go_to(Screen::Pinned, window, cx),
             Action::ShowSettings => self.go_to(Screen::Settings, window, cx),
             Action::ConnectSteam | Action::OpenConnect | Action::ClearKey => {
                 self.open_connect(None, window, cx);
@@ -504,7 +620,7 @@ impl Home {
             Action::Cancel => {
                 let screen = match &self.screen {
                     Screen::Connect(connect) if connect.back == Back::Settings => Screen::Settings,
-                    _ => Screen::Shelf,
+                    _ => self.last_games.screen(),
                 };
                 self.show(screen, window, cx);
             }

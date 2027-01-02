@@ -2,15 +2,15 @@
 
 use std::ops::Range;
 
-use completoad_core::i18n::TextId;
+use completoad_core::i18n::{TextId, Texts};
 use gpui::{
-    BoxShadow, Context, Div, ElementId, FontWeight, HighlightStyle, Rgba, Role, SharedString,
-    Stateful, StyledText, Svg, Text, Window, div, prelude::*, px, relative, svg,
+    BoxShadow, Context, Div, ElementId, FontWeight, HighlightStyle, KeyContext, Rgba, Role,
+    SharedString, Stateful, StyledText, Svg, Text, Window, div, prelude::*, px, relative, svg,
 };
 
 use super::{
-    Action, ChooseBeside, CloseGame, FocusNext, FocusPrevious, Home, OpenSearch, SavedKey, Screen,
-    Scroll,
+    Action, ChooseBeside, CloseGame, CloseNotice, FocusNext, FocusPrevious, Home, OpenSearch,
+    SavedKey, Screen, Scroll, SwitchMenu,
 };
 use crate::{
     brand,
@@ -34,35 +34,67 @@ const CUP: &[u8] = include_bytes!("../../assets/steam-cup.svg");
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::of(cx);
+        self.show_images_of_menu(window, cx);
+        self.look_at_the_strip(window, cx);
         let content = match &self.screen {
             Screen::Closed(closed) => self.closed(closed, cx),
             Screen::Connect(connect) => self.connect_screen(connect, cx),
             Screen::Shelf => {
                 let shelf = self.shelf_screen(cx);
-                self.beside_the_menu(shelf, cx)
+                self.beside_the_menu(shelf, window, cx)
+            }
+            Screen::Pinned => {
+                // The color of its top goes up to the top of the window.
+                let pinned = div().flex_1().min_w_0().h_full();
+                let pinned = pinned.child(self.pinned_screen.clone());
+                div()
+                    .size_full()
+                    .flex()
+                    .child(self.menu(window, cx))
+                    .child(pinned)
             }
             Screen::Settings => {
                 let settings = self.settings(cx);
-                self.beside_the_menu(settings, cx)
+                self.beside_the_menu(settings, window, cx)
             }
             Screen::Game(detail) => {
                 let detail = detail.clone();
                 let (can_sync, keeps_focus) = (self.can_run(Action::Sync), self.keeps_focus());
-                detail.update(cx, |detail, _| detail.allow_sync(can_sync, keeps_focus));
+                let is_pinned = self.is_pinned(&detail.read(cx).id());
+                let goes_back_to = self.last_games.name();
+                detail.update(cx, |detail, _| {
+                    detail.allow_sync(can_sync, keeps_focus);
+                    detail.set_pinned(is_pinned);
+                    detail.goes_back_to(goes_back_to);
+                });
                 // Its cover goes up to the top of the window.
                 let detail = div().flex_1().min_w_0().h_full().child(detail);
-                div().size_full().flex().child(self.menu(cx)).child(detail)
+                div()
+                    .size_full()
+                    .flex()
+                    .child(self.menu(window, cx))
+                    .child(detail)
             }
         };
+        let on_brand = matches!(self.screen, Screen::Pinned);
+        let button = self.button_under_the_title_bar(cx);
         let keys = match self.screen {
             _ if self.searching.is_some() => None,
             Screen::Shelf => Some("Shelf"),
+            Screen::Pinned => Some("Pinned"),
             Screen::Game(_) => Some("Game"),
             _ => None,
         };
+        let mut context = KeyContext::default();
+        if let Some(keys) = keys {
+            context.add(keys);
+        }
+        if self.has_floating_notice() {
+            context.add("Notice");
+        }
         div()
             .track_focus(&self.focus_handle)
-            .when_some(keys, |home, keys| home.key_context(keys))
+            .key_context(context)
             .on_action(cx.listener(|home, _: &FocusNext, window, cx| {
                 home.move_focus(true, window, cx);
             }))
@@ -75,6 +107,9 @@ impl Render for Home {
                     Screen::Game(detail) => {
                         detail.update(cx, |detail, cx| detail.scroll(*to, window, cx));
                     }
+                    Screen::Pinned => {
+                        (home.pinned_screen).update(cx, |pinned, cx| pinned.scroll(*to, cx));
+                    }
                     _ => home.shelf.update(cx, |shelf, cx| shelf.scroll(*to, cx)),
                 }),
             )
@@ -86,7 +121,11 @@ impl Render for Home {
                 }),
             )
             .on_action(cx.listener(|home, _: &CloseGame, window, cx| home.close_game(window, cx)))
+            .on_action(cx.listener(|home, _: &CloseNotice, window, cx| {
+                home.leave_notice(window, cx);
+            }))
             .on_action(cx.listener(|home, _: &OpenSearch, window, cx| home.open_search(window, cx)))
+            .on_action(cx.listener(|home, _: &SwitchMenu, window, cx| home.switch_menu(window, cx)))
             .size_full()
             .relative()
             .bg(colors.background)
@@ -97,13 +136,18 @@ impl Render for Home {
             .line_height(relative(1.45))
             .child(content)
             .children((self.searching.as_ref()).map(|searching| searching.search.clone()))
-            .children(title_bar(&self.texts, window, cx))
+            .children(title_bar(&self.texts, on_brand, button, window, cx))
     }
 }
 
 impl Home {
-    fn beside_the_menu(&self, content: impl IntoElement, cx: &mut Context<Self>) -> Div {
-        div().size_full().flex().child(self.menu(cx)).child(
+    fn beside_the_menu(
+        &self,
+        content: impl IntoElement,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        div().size_full().flex().child(self.menu(window, cx)).child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -133,6 +177,11 @@ impl Home {
 
     fn how_to_start(&self, cx: &mut Context<Self>) -> Div {
         let colors = Colors::of(cx);
+        let toad = if colors.dark {
+            brand::Toad::Dark
+        } else {
+            brand::Toad::Light
+        };
         let title = self
             .title(TextId::EmptyConnectTitle)
             .font_family(brand::TITLE_FONT)
@@ -145,7 +194,7 @@ impl Home {
             .flex()
             .items_center()
             .gap(px(44.))
-            .child(brand::toad(colors.dark))
+            .child(brand::toad(toad, 190.))
             .child(
                 div()
                     .flex_1()
@@ -215,24 +264,48 @@ impl Home {
 
     /// A text that can have some words between `**`.
     pub(super) fn with_bold_words(&self, text: TextId, bold_color: Rgba) -> Stateful<Div> {
-        let (text, bold) = with_bold(&self.texts.get(text));
-        let style = HighlightStyle {
-            color: Some(bold_color.into()),
-            font_weight: Some(FontWeight::SEMIBOLD),
-            ..Default::default()
-        };
-        div()
-            .id(SharedString::from(text.clone()))
-            .role(Role::Label)
-            .aria_label(text.clone())
-            .child(
-                StyledText::new(text).with_highlights(bold.into_iter().map(|word| (word, style))),
-            )
+        with_bold_words(&self.texts.get(text), bold_color)
     }
+}
+
+fn with_bold_words(text: &str, bold_color: Rgba) -> Stateful<Div> {
+    let (text, bold) = with_bold(text);
+    let style = HighlightStyle {
+        color: Some(bold_color.into()),
+        font_weight: Some(FontWeight::SEMIBOLD),
+        ..Default::default()
+    };
+    div()
+        .id(SharedString::from(text.clone()))
+        .role(Role::Label)
+        .aria_label(text.clone())
+        .child(StyledText::new(text).with_highlights(bold.into_iter().map(|word| (word, style))))
+}
+
+/// Says that the library did not take what the person chose.
+pub fn not_saved(id: &'static str, texts: &Texts, colors: &Colors) -> Stateful<Div> {
+    let text = texts.get(TextId::ProblemLibraryNotSaved);
+    div()
+        .id(id)
+        .role(Role::Alert)
+        .text_size(px(14.))
+        .text_color(colors.muted)
+        .child(with_bold_words(&text, colors.error))
 }
 
 /// How a button looks, and what the keyboard and a screen reader know about it.
 pub fn button(
+    id: &'static str,
+    label: String,
+    style: Style,
+    is_on: bool,
+    colors: &Colors,
+) -> Stateful<Div> {
+    empty_button(id, label.clone(), style, is_on, colors).child(label)
+}
+
+/// The same, for whoever puts something else beside its text. `label` is what a screen reader says.
+pub fn empty_button(
     id: &'static str,
     label: String,
     style: Style,
@@ -248,7 +321,7 @@ pub fn button(
         .id(id)
         .debug_selector(|| id.to_owned())
         .role(Role::Button)
-        .aria_label(label.clone())
+        .aria_label(label)
         .flex_none()
         .min_h(px(36.))
         .flex()
@@ -260,7 +333,6 @@ pub fn button(
         .text_color(color)
         .font_weight(FontWeight::SEMIBOLD)
         .line_height(relative(1.3))
-        .child(label)
         .when(!is_on, |button| button.aria_disabled(true).opacity(0.55))
         .when(is_on, |button| {
             keep_focus(button.focusable(), colors)

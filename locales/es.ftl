@@ -40,6 +40,68 @@ menu-syncing = Sincronizando
 menu-connect-store = Conectar una tienda
 # How far a sync of the whole library is, next to menu-syncing.
 menu-check-progress = { $done } de { $total }
+# The button of the screen with what is missing in the pinned games.
+menu-pinned = Fijados
+# The same one, as a screen reader and the closed menu say it. $count is how many achievements are missing in all of them.
+menu-pinned-left = { $count ->
+    [one] Fijados, falta { $count } logro
+   *[other] Fijados, faltan { $count } logros
+}
+# Goes before the list of the games that the person pinned.
+menu-pinned-games = Juegos fijados
+# One of them, as a screen reader says it. $count is how many achievements are missing.
+menu-pinned-game = { $count ->
+    [one] { $name }, falta { $count } logro
+   *[other] { $name }, faltan { $count } logros
+}
+# Takes the place of the list.
+menu-pinned-empty = Todavía ninguno.
+# The button that leaves only the icons of the menu, and the one that brings the rest back.
+# $shortcut is menu-shortcut.
+menu-close = Cerrar el menú ({ $shortcut })
+menu-open = Abrir el menú ({ $shortcut })
+menu-shortcut = Ctrl B
+# The same shortcut on a Mac.
+menu-shortcut-mac = ⌘ B
+# What the icons say when the menu is closed, if it is not the same as when it is open.
+# $shortcut is search-shortcut.
+menu-search = Buscar ({ $shortcut })
+menu-sync-last = Sincronizar (última vez: { ago })
+menu-syncing-count = Sincronizando, { $done } de { $total }
+
+## The screen of the pinned games.
+
+# Goes after a very large number, which is $missing: how many achievements are missing in all the
+# games. $games is how many games there are.
+pinned-title = { $missing ->
+    [one] logro
+   *[other] logros
+} para cerrar { $games ->
+    [one] { $games } juego
+   *[other] { $games } juegos
+}
+# The same, after a 0.
+pinned-title-empty = juegos fijados
+# How many achievements are missing in a game, next to its name.
+pinned-missing = { $count ->
+    [one] Falta { $count }
+   *[other] Faltan { $count }
+}
+# The same, if they came out after the person completed the game.
+pinned-missing-new = { $count ->
+    [one] Falta { $count }, nuevo
+   *[other] Faltan { $count }, nuevos
+}
+# The cover of a game, as a screen reader says it.
+pinned-open = Abrir { $name }
+# Only a few achievements of each game are shown. These two buttons show all of them, or only a few
+# again.
+pinned-show-all = Ver los { $count }
+pinned-show-less = Ver menos
+# Shown while there is no pinned game.
+pinned-empty-title = Elige qué quieres completar
+pinned-empty = Abre un juego del Estante y fíjalo. Aquí verás solo los logros que te faltan de esos juegos.
+pinned-empty-button = Ir al Estante
 
 ## Search, which opens above any screen that has the menu.
 
@@ -274,6 +336,9 @@ games-incomplete =
 
 ## Buttons.
 
+# These two are in the screen of a game.
+button-pin = Fijar
+button-unpin = Quitar de Fijados
 button-cancel = Cancelar
 button-sync = Sincronizar
 button-check = Revisar

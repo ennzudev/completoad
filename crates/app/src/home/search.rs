@@ -19,17 +19,14 @@ pub struct Searching {
 impl Home {
     /// Whether there is something to look for, and a menu to do it from.
     pub(super) fn can_search(&self, cx: &App) -> bool {
-        let has_menu = matches!(
-            self.screen,
-            Screen::Shelf | Screen::Settings | Screen::Game(_)
-        );
-        has_menu && !self.shelf.read(cx).is_empty()
+        self.has_menu() && !self.shelf.read(cx).is_empty()
     }
 
     pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.searching.is_some() || !self.can_search(cx) {
             return;
         }
+        self.close_notice(window, cx);
         let (texts, images) = (self.texts.clone(), self.images.clone());
         let folder = self.folder.clone();
         let search = cx.new(|cx| SearchBox::new(texts, images, folder, window, cx));
@@ -68,8 +65,9 @@ impl Home {
         cx: &mut Context<Self>,
     ) {
         self.close_search(window, cx);
+        let is_open = self.is_open(&(game.store, game.store_id.clone()), cx);
         match &self.screen {
-            Screen::Game(detail) if detail.read(cx).id() == (game.store, game.store_id.clone()) => {
+            Screen::Game(detail) if is_open => {
                 detail.update(cx, |detail, cx| detail.show_achievement(achievement, cx));
             }
             _ => self.open_game(game.clone(), achievement, window, cx),

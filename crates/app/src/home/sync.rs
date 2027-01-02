@@ -239,12 +239,14 @@ impl Home {
             Event::Listed(shelf) => {
                 self.shelf.update(cx, |view, cx| view.set(shelf, cx));
                 self.read_game_again(cx);
+                self.read_pinned(cx);
             }
             Event::Progress(progress) => {
                 syncing.progress = Some((progress.done, progress.total));
                 syncing.pause = None;
                 self.game_finished(&progress, cx);
                 if let Some(finished) = progress.finished {
+                    self.pinned_finished(&finished, cx);
                     self.shelf.update(cx, |view, cx| view.update(finished, cx));
                 }
             }
@@ -297,6 +299,7 @@ impl Home {
             self.has(contents, cx);
         }
         self.read_game_again(cx);
+        self.read_pinned(cx);
         // One that was cut did not find any problem. What it left arrives with the next one.
         self.brings_the_rest = was_cut;
         if !was_cut {

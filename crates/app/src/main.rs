@@ -8,6 +8,7 @@ mod covers;
 mod data;
 mod detail;
 mod home;
+mod pinned;
 mod rows;
 mod scrollbar;
 mod search;

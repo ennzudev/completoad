@@ -11,9 +11,8 @@ use completoad_core::{
 };
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, KeyBinding, ListAlignment, ListState, MouseMoveEvent, ObjectFit, Pixels, Point,
-    Role, SharedString, Stateful, Task, Window, actions, div, img, list, prelude::*, px, relative,
-    rgba, size,
+    FontWeight, KeyBinding, ListAlignment, ListState, MouseMoveEvent, Pixels, Point, Role,
+    SharedString, Stateful, Task, Window, actions, div, list, prelude::*, px, relative, rgba, size,
 };
 
 use crate::{
@@ -23,7 +22,7 @@ use crate::{
     detail::icon_of,
     home::{Style, button},
     scrollbar::{Grab, scrollbar},
-    shelf::{cover_of, plain_cover},
+    shelf::{cover_of, small_cover},
     text_field::{Edited, Submit, TextField},
     title_bar,
 };
@@ -283,18 +282,8 @@ impl SearchBox {
     fn game(&self, index: usize, game: &ShelfGame, cx: &mut Context<Self>) -> Stateful<Div> {
         let has_left = game.note == Some(Note::LeftLibrary);
         let shown = cover_of(game).map(|cover| self.images.read(cx).get(&cover));
-        let cover = div().w(px(COVER.0)).h(px(COVER.1)).rounded(px(3.));
-        let cover = match shown.unwrap_or(Shown::Nothing) {
-            Shown::Image(image) => cover.child(
-                img(image)
-                    .size_full()
-                    .rounded(px(3.))
-                    .object_fit(ObjectFit::Cover)
-                    .grayscale(has_left),
-            ),
-            Shown::NotYet => cover.bg(Colors::of(cx).panel),
-            Shown::Nothing => cover.child(plain_cover(&game.store_id, has_left).rounded(px(3.))),
-        };
+        let shown = shown.unwrap_or(Shown::Nothing);
+        let cover = small_cover(shown, &game.store_id, has_left, Colors::of(cx).panel);
         let progress = match (game.progress, game.note) {
             (Some((unlocked, total)), _) => TextId::GameProgress { unlocked, total },
             (None, Some(Note::NotBroughtIn)) => TextId::GameNoAchievementsYet,
@@ -303,7 +292,7 @@ impl SearchBox {
         self.result(
             index,
             format!("found-{}", game.store_id),
-            cover.when(has_left, |cover| cover.opacity(0.42)),
+            cover.w(px(COVER.0)).h(px(COVER.1)),
             &game.name,
             has_left.then(|| self.texts.get(TextId::GameLeftLibrary)),
             &self.texts.get(progress),

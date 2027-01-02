@@ -56,21 +56,32 @@ pub fn logo(on_dark: bool) -> Img {
         .w(px(HEIGHT * 3558.921 / 744.))
 }
 
-/// The toad of the logo, in the color of what is already done.
-pub fn toad(on_dark: bool) -> Img {
-    static ON_LIGHT: LazyLock<Arc<Image>> = LazyLock::new(|| {
-        let toad = include_str!("../assets/completoad-symbol-light.svg");
-        drawing(&toad.replace("#12301f", "#1f7a3d"))
-    });
+/// What is behind the toad of the logo.
+#[derive(Clone, Copy)]
+pub enum Toad {
+    /// A light background, where it has the color of what is already done.
+    Light,
+    Dark,
+    Brand,
+}
+
+pub fn toad(toad: Toad, width: f32) -> Img {
+    const ON_BRAND_SOURCE: &str = include_str!("../assets/completoad-symbol-light.svg");
+    static ON_LIGHT: LazyLock<Arc<Image>> =
+        LazyLock::new(|| drawing(&ON_BRAND_SOURCE.replace("#12301f", "#1f7a3d")));
+    static ON_BRAND: LazyLock<Arc<Image>> = LazyLock::new(|| drawing(ON_BRAND_SOURCE));
     static ON_DARK: LazyLock<Arc<Image>> =
         LazyLock::new(|| drawing(include_str!("../assets/completoad-symbol-dark.svg")));
 
-    let toad = if on_dark { &ON_DARK } else { &ON_LIGHT };
-    const WIDTH: f32 = 190.;
+    let toad = match toad {
+        Toad::Light => &ON_LIGHT,
+        Toad::Dark => &ON_DARK,
+        Toad::Brand => &ON_BRAND,
+    };
     img(Arc::clone(toad))
         .flex_none()
-        .w(px(WIDTH))
-        .h(px(WIDTH * 744. / 828.))
+        .w(px(width))
+        .h(px(width * 744. / 828.))
 }
 
 fn drawing(source: &str) -> Arc<Image> {
@@ -79,6 +90,7 @@ fn drawing(source: &str) -> Arc<Image> {
 
 #[derive(Clone, Copy)]
 pub enum Icon {
+    Menu,
     Search,
     Shelf,
     Sync,
@@ -88,15 +100,21 @@ pub enum Icon {
     Offline,
     Back,
     Trophy,
+    Pinned,
+    /// The same, for what is already pinned.
+    PinnedFull,
     Minimize,
     Maximize,
     Restore,
     Close,
 }
 
+const PINNED: &str = include_str!("../assets/icons/pinned.svg");
+
 impl Icon {
     fn source(self) -> &'static [u8] {
         match self {
+            Self::Menu => include_bytes!("../assets/icons/menu.svg"),
             Self::Search => include_bytes!("../assets/icons/search.svg"),
             Self::Shelf => include_bytes!("../assets/icons/shelf.svg"),
             Self::Sync => include_bytes!("../assets/icons/sync.svg"),
@@ -106,6 +124,12 @@ impl Icon {
             Self::Offline => include_bytes!("../assets/icons/offline.svg"),
             Self::Back => include_bytes!("../assets/icons/back.svg"),
             Self::Trophy => include_bytes!("../assets/icons/trophy.svg"),
+            Self::Pinned => PINNED.as_bytes(),
+            Self::PinnedFull => {
+                static FULL: LazyLock<String> =
+                    LazyLock::new(|| PINNED.replace(r#"fill="none""#, r##"fill="#000""##));
+                FULL.as_bytes()
+            }
             Self::Minimize => include_bytes!("../assets/icons/minimize.svg"),
             Self::Maximize => include_bytes!("../assets/icons/maximize.svg"),
             Self::Restore => include_bytes!("../assets/icons/restore.svg"),

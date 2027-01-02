@@ -14,7 +14,7 @@ use gpui::{
 use tempfile::TempDir;
 
 use super::*;
-use crate::{colors::Colors, covers::tests::FakeServer, home::MENU_WIDTH};
+use crate::{colors::Colors, covers::tests::FakeServer, home::menu_width};
 
 /// 21 June 2022, at 8:05.
 const LAST: Timestamp = Timestamp(1_655_798_700);
@@ -25,9 +25,9 @@ const DAY: i64 = 24 * 60 * 60;
 struct Root(Entity<DetailView>);
 
 impl Render for Root {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let detail = div().flex_1().min_w_0().h_full().child(self.0.clone());
-        let menu = div().flex_none().w(MENU_WIDTH);
+        let menu = div().flex_none().w(menu_width(cx));
         let window = div().text_size(px(15.)).line_height(relative(1.45));
         window.size_full().flex().child(menu).child(detail)
     }
@@ -331,6 +331,7 @@ fn a_game_says_what_is_missing_and_what_the_person_has(cx: &mut TestAppContext) 
             TOP_EN,
             &[
                 "2 of 4",
+                "Pin",
                 "Missing 2, from most to least common",
                 "Name b, How to b, 70% of players have it",
                 "Name a, How to a, 12.5% of players have it",
@@ -344,6 +345,7 @@ fn a_game_says_what_is_missing_and_what_the_person_has(cx: &mut TestAppContext) 
             TOP_ES,
             &[
                 "2 de 4",
+                "Fijar",
                 "Faltan 2, del más común al más raro",
                 "Name b, How to b, Lo tiene el 70%",
                 "Name a, How to a, Lo tiene el 12.5%",
@@ -427,6 +429,7 @@ fn a_completed_game_says_when(cx: &mut TestAppContext) {
             &[
                 "1 of 2",
                 "Completed on Jun 21, 2022, 8:05 AM. 1 new achievement came out later.",
+                "Pin",
                 "Missing 1",
                 "Name b, How to b, 12.5% of players have it",
                 "Unlocked 1",
@@ -439,6 +442,7 @@ fn a_completed_game_says_when(cx: &mut TestAppContext) {
             &[
                 "1 de 2",
                 "Completado el 21 jun 2022, 8:05 a.m. Después salió 1 logro nuevo.",
+                "Fijar",
                 "Falta 1",
                 "Name b, How to b, Lo tiene el 12.5%",
                 "Ya los tienes 1",
@@ -460,8 +464,18 @@ fn what_nobody_knows_is_not_there(cx: &mut TestAppContext) {
     says(
         cx,
         with(bare(), vec![nothing]),
-        &["Shelf", "Pond", "Steam", "0 of 1", "Missing 1", "Name a"],
-        &["Estante", "Pond", "Steam", "0 de 1", "Falta 1", "Name a"],
+        &[
+            "Shelf",
+            "Pond",
+            "Steam",
+            "0 of 1",
+            "Pin",
+            "Missing 1",
+            "Name a",
+        ],
+        &[
+            "Estante", "Pond", "Steam", "0 de 1", "Fijar", "Falta 1", "Name a",
+        ],
     );
     says(
         cx,
@@ -490,6 +504,7 @@ fn a_game_says_how_it_is(cx: &mut TestAppContext) {
             "Steam",
             "0 of 1",
             "It is no longer in your Steam library. Your achievements stay here.",
+            "Pin",
             "Missing 1",
             "Name a, How to a, 12.5% of players have it",
         ],
@@ -499,6 +514,7 @@ fn a_game_says_how_it_is(cx: &mut TestAppContext) {
             "Steam",
             "0 de 1",
             "Ya no está en tu biblioteca de Steam. Tus logros se quedan aquí.",
+            "Fijar",
             "Falta 1",
             "Name a, How to a, Lo tiene el 12.5%",
         ],
@@ -522,6 +538,7 @@ fn a_game_says_how_it_is(cx: &mut TestAppContext) {
             "Steam",
             "0 of 1",
             "It was not updated in the last sync. You see what was saved last.",
+            "Pin",
             "Missing 1",
             "Name a, How to a, 12.5% of players have it",
         ],
@@ -531,6 +548,7 @@ fn a_game_says_how_it_is(cx: &mut TestAppContext) {
             "Steam",
             "0 de 1",
             "No se actualizó en la última sincronización. Ves lo último que se guardó.",
+            "Fijar",
             "Falta 1",
             "Name a, How to a, Lo tiene el 12.5%",
         ],
@@ -584,6 +602,7 @@ fn a_secret_is_only_seen_when_the_person_asks(cx: &mut TestAppContext) {
             "Pond",
             "Steam",
             "0 of 3",
+            "Pin",
             "Missing 3, from most to least common",
             &reveal_en[0],
             "Name a",
@@ -597,6 +616,7 @@ fn a_secret_is_only_seen_when_the_person_asks(cx: &mut TestAppContext) {
             "Pond",
             "Steam",
             "0 de 3",
+            "Fijar",
             "Faltan 3, del más común al más raro",
             &reveal_es[0],
             "Name a",
@@ -645,6 +665,7 @@ fn without_a_sync_no_description_is_seen(cx: &mut TestAppContext) {
             "Pond",
             "Steam",
             "0 of 1",
+            "Pin",
             "Missing 1",
             "Sync to see the descriptions. Until then, we do not know which ones are secret.",
             "Sync",
@@ -655,6 +676,7 @@ fn without_a_sync_no_description_is_seen(cx: &mut TestAppContext) {
             "Pond",
             "Steam",
             "0 de 1",
+            "Fijar",
             "Falta 1",
             "Sincroniza para ver las descripciones. Antes de eso no sabemos cuáles son secretas.",
             "Sincronizar",
@@ -777,6 +799,8 @@ fn the_keyboard_chooses_among_the_ones_that_the_person_has(cx: &mut TestAppConte
         window.focus(&view.focus_handle(cx), cx);
     });
     app.tab(true);
+    assert_eq!(app.focused(), Some(Stop::Pin));
+    app.tab(true);
     assert_eq!(app.focused(), Some(Stop::Secret("m000".to_owned())));
     app.tab(true);
     assert_eq!(app.focused(), Some(Stop::Unlocked));
@@ -850,6 +874,8 @@ fn the_keyboard_reaches_every_secret(cx: &mut TestAppContext) {
     app.view.update_in(&mut app.cx, |view, window, cx| {
         window.focus(&view.focus_handle(cx), cx);
     });
+    // Pin, Missing, Unlocked.
+    app.tab(true);
     app.tab(true);
     app.tab(true);
     assert_eq!(app.focused(), Some(Stop::ToUnlocked));
@@ -1173,6 +1199,8 @@ fn a_sync_starts_from_here_only_if_it_can(cx: &mut TestAppContext) {
         window.focus(&view.focus_handle(cx), cx);
     });
     app.tab(true);
+    assert_eq!(app.focused(), Some(Stop::Pin));
+    app.tab(true);
     assert_eq!(app.focused(), Some(Stop::Back), "Tab does not stop in it");
 }
 
@@ -1181,7 +1209,8 @@ fn the_column_can_be_narrow_or_wide(cx: &mut TestAppContext) {
     let mut app = App::open(cx, "en", with(pond(), many(3, 40)));
     let width = |app: &App| app.view.read_with(&app.cx, |view, _| view.width);
     assert!(width(&app) <= 520.);
-    app.resize(1_600., 1_000.);
+    // Not all of it fits, so it can move.
+    app.resize(1_600., 800.);
     assert!(width(&app) > 520.);
     // Someone looking at something keeps looking at it.
     app.click("unlocked-u030");

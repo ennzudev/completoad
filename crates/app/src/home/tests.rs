@@ -3,8 +3,11 @@
 
 mod alone;
 mod check;
+mod closed_menu;
 mod game;
 mod notices;
+mod pinned;
+mod pinned_screen;
 mod search;
 mod settings;
 mod syncing;
@@ -18,6 +21,7 @@ use std::{
 use completoad_core::{
     covers::{Covers, Downloaded, Picture},
     library::{Details, ListedGame, Store, Timestamp},
+    pinned::Pinned,
     steam::{Failure, Key, Request, Response},
 };
 use futures::FutureExt;
@@ -222,7 +226,9 @@ impl App {
             theme: library.theme().unwrap(),
             syncs_on_its_own: library.syncs_on_its_own().unwrap(),
             uses_steam: library.uses(Store::Steam).unwrap(),
+            menu_is_open: library.menu_is_open().unwrap(),
             contents: Contents::read(&library).unwrap(),
+            pinned: Pinned::read(&library).unwrap(),
             library,
             covers: Arc::new(Covers::open(folder.path())),
         };
@@ -292,7 +298,7 @@ impl App {
     }
 
     /// What each button says, in the order of the keyboard. The games of the shelf and the buttons
-    /// of the window are not here.
+    /// of the window are not here. The pinned ones of the menu are.
     fn buttons(&mut self) -> Vec<String> {
         self.cx.run_until_parked_with_frame();
         let shelf = |home: &Home, cx: &gpui::App| home.shelf.read(cx).games();
@@ -300,7 +306,8 @@ impl App {
         let is_game = |label: &str| {
             let rest = |game: &String| label.strip_prefix(game.as_str());
             let mut rest = games.iter().filter_map(rest);
-            rest.any(|rest| rest.is_empty() || rest.starts_with(", "))
+            let is_pinned = label.ends_with(" to go");
+            !is_pinned && rest.any(|rest| rest.is_empty() || rest.starts_with(", "))
         };
         self.cx.update(|window, _| {
             let tree = window.last_a11y_tree_update().expect("there was a frame");
@@ -458,6 +465,17 @@ fn listed(count: u32) -> Vec<ListedGame> {
         .collect()
 }
 
+/// What the button that closes the menu says.
+const CLOSE_MENU: &str = if cfg!(target_os = "macos") {
+    "Close the menu (⌘ B)"
+} else {
+    "Close the menu (Ctrl B)"
+};
+const OPEN_SEARCH: &str = if cfg!(target_os = "macos") {
+    "cmd-k"
+} else {
+    "ctrl-k"
+};
 const CONNECT: &str = "Connect and bring in my games";
 /// What the shelf has with both games.
 const BOTH_GAMES: [&str; 4] = [
@@ -549,7 +567,14 @@ fn without_a_key_it_asks_for_one(cx: &mut TestAppContext) {
     app.sees(&[START, bring]);
     assert_eq!(
         app.buttons(),
-        ["Shelf", "Connect a store", "Settings", "Connect Steam"]
+        [
+            CLOSE_MENU,
+            "Shelf",
+            "Pinned",
+            "Connect a store",
+            "Settings",
+            "Connect Steam"
+        ]
     );
 
     app.click("connect-steam");
@@ -595,7 +620,10 @@ fn connecting_saves_the_key_and_brings_the_games(cx: &mut TestAppContext) {
     app.click("connect");
 
     app.sees(&BOTH_GAMES);
-    assert_eq!(app.buttons(), ["Search", "Shelf", "Sync", "Settings"]);
+    assert_eq!(
+        app.buttons(),
+        [CLOSE_MENU, "Search", "Shelf", "Pinned", "Sync", "Settings"]
+    );
     app.does_not_see(&["Error", CONNECT]);
     let saved = Some((ACCOUNT.to_owned(), KEY.to_owned()));
     assert_eq!(app.saved_key(), saved);
@@ -662,9 +690,9 @@ fn everything_works_with_the_keyboard(cx: &mut TestAppContext) {
     app.cx.simulate_keystrokes("enter");
     app.sees(&BOTH_GAMES);
 
-    // Search, Shelf, Sync.
+    // Close the menu, Search, Shelf, Pinned, Sync.
     app.steam.calls();
-    app.cx.simulate_keystrokes("tab tab tab enter");
+    app.cx.simulate_keystrokes("tab tab tab tab tab enter");
     app.sees(&BOTH_GAMES);
     assert_eq!(app.steam.calls()[0], "GetOwnedGames");
 }
@@ -695,7 +723,7 @@ fn while_it_checks_the_key_nothing_can_be_changed(cx: &mut TestAppContext) {
     app.home.update_in(&mut app.cx, |home, window, cx| {
         let checking = Connect {
             checking: true,
-            ..Connect::new(Back::Shelf)
+            ..Connect::new(Back::Games)
         };
         home.show(Screen::Connect(checking), window, cx);
     });

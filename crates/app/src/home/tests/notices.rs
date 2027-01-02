@@ -10,6 +10,7 @@ use super::{
         notice::{Stopped, Trouble},
         sync::Done,
     },
+    closed_menu::SWITCH,
     *,
 };
 
@@ -44,7 +45,7 @@ struct Situation {
 
 impl App {
     /// With a key and both games, in a language.
-    fn synced(language: &str, cx: &mut TestAppContext) -> Self {
+    pub(super) fn synced(language: &str, cx: &mut TestAppContext) -> Self {
         let mut app = Self::open_in(language, cx, Some(KEY), |_| {});
         app.click("menu-sync");
         app.steam.calls();
@@ -52,7 +53,7 @@ impl App {
     }
 
     /// Someone plays, and the sync that looks for what is new finds a problem.
-    fn sync_with(&mut self, break_steam: impl Fn(&FakeSteam)) {
+    pub(super) fn sync_with(&mut self, break_steam: impl Fn(&FakeSteam)) {
         self.steam.plays();
         break_steam(&self.steam);
         self.click("menu-sync");
@@ -493,7 +494,16 @@ fn there_is_only_one_notice_and_the_error_goes_first(cx: &mut TestAppContext) {
     app.sees(&[incomplete, "Pond Racer, 1 of 2, Not updated"]);
     assert_eq!(
         app.buttons(),
-        ["Search", "Shelf", "Try again", "Hide", "Sync", "Settings"]
+        [
+            CLOSE_MENU,
+            "Search",
+            "Shelf",
+            "Pinned",
+            "Try again",
+            "Hide",
+            "Sync",
+            "Settings"
+        ]
     );
 
     app.sync_with(|steam| steam.fail("GetOwnedGames", Failure::Offline));
@@ -546,7 +556,67 @@ fn hiding_the_incomplete_games_does_not_hide_the_ones_that_come_later(cx: &mut T
     app.does_not_see(&[one, two]);
 }
 
-const NOT_SAVED: [&str; 2] = ["Could not save", "Check that there is space on the disk."];
+/// What a sync reads from the library when it ends can arrive after the person hides the games, and
+/// before that is saved.
+#[gpui::test]
+fn the_games_stay_hidden_when_a_sync_read_them_before(cx: &mut TestAppContext) {
+    let (one, two) = ("1 incomplete game", "2 incomplete games");
+    let fails = |game: &'static str| move |steam: &FakeSteam| steam.answer(game, 200, None, "");
+    let (first, second) = ("GetPlayerAchievements 1", "GetPlayerAchievements 2");
+    let read = |app: &mut App| {
+        app.home.update(&mut app.cx, |home, _| {
+            Contents::read(home.library.as_ref().unwrap()).unwrap()
+        })
+    };
+    let arrives = |app: &mut App, contents: Contents| {
+        app.home.update(&mut app.cx, |home, cx| {
+            home.has(contents, cx);
+            cx.notify();
+        });
+    };
+    // Only the closed menu has a dot.
+    let says_nothing = |app: &mut App| {
+        app.does_not_see(&[one, two]);
+        app.press(SWITCH);
+        assert_eq!(app.dot(), None);
+        app.press(SWITCH);
+    };
+
+    let mut app = App::synced("en", cx);
+    app.sync_with(fails(second));
+    app.sees(&[one]);
+    let before = read(&mut app);
+    app.click("notice-hide");
+    arrives(&mut app, before);
+    says_nothing(&mut app);
+
+    // There is another one, which counts with the one before.
+    app.sync_with(fails(first));
+    app.sees(&[two]);
+    let before = read(&mut app);
+    app.click("notice-hide");
+    arrives(&mut app, before);
+    says_nothing(&mut app);
+
+    // One of them arrives, and the other one is still hidden.
+    app.sync_with(|steam| steam.works(second));
+    says_nothing(&mut app);
+
+    // It is a new one if it fails again.
+    app.sync_with(fails(second));
+    app.sees(&[two]);
+
+    // And the same with one that could not be saved.
+    app.cannot_save();
+    app.click("notice-hide");
+    app.sees(&NOT_SAVED);
+    let now = read(&mut app);
+    arrives(&mut app, now);
+    app.sees(&[two]);
+}
+
+pub(super) const NOT_SAVED: [&str; 2] =
+    ["Could not save", "Check that there is space on the disk."];
 
 #[gpui::test]
 fn hiding_says_when_it_is_not_saved(cx: &mut TestAppContext) {
@@ -558,7 +628,15 @@ fn hiding_says_when_it_is_not_saved(cx: &mut TestAppContext) {
     app.click("notice-hide");
     app.sees(&NOT_SAVED);
     app.does_not_see(&[incomplete]);
-    let buttons = ["Search", "Shelf", "Try again", "Sync", "Settings"];
+    let buttons = [
+        CLOSE_MENU,
+        "Search",
+        "Shelf",
+        "Pinned",
+        "Try again",
+        "Sync",
+        "Settings",
+    ];
     assert_eq!(app.buttons(), buttons);
     app.click("notice-button");
     app.sees(&NOT_SAVED);
@@ -665,12 +743,13 @@ fn the_keyboard_reaches_the_whole_menu(cx: &mut TestAppContext) {
     let mut app = App::synced("en", cx);
     app.sync_with(|steam| steam.answer("GetPlayerAchievements 2", 200, None, ""));
 
-    // Search, Shelf, Try again.
-    app.cx.simulate_keystrokes("tab tab tab enter");
+    // Close the menu, Search, Shelf, Pinned, Try again.
+    app.cx.simulate_keystrokes("tab tab tab tab tab enter");
     assert_eq!(app.steam.calls()[0], "GetOwnedGames");
-    // The one that started it is not there anymore, so it starts again: Search, Shelf, Try
-    // again, Hide, Sync, Settings.
-    app.cx.simulate_keystrokes("tab tab tab tab tab tab enter");
+    // The one that started it is not there anymore, so it starts again: Close the
+    // menu, Search, Shelf, Pinned, Try again, Hide, Sync, Settings.
+    app.cx
+        .simulate_keystrokes("tab tab tab tab tab tab tab tab enter");
     app.sees(&["Stores"]);
     // Light, Dark, Same as the system, Sync automatically, Check, Change key.
     app.cx.simulate_keystrokes("tab tab enter");
@@ -680,8 +759,9 @@ fn the_keyboard_reaches_the_whole_menu(cx: &mut TestAppContext) {
     // Paste, Save, Cancel.
     app.cx.simulate_keystrokes("tab tab enter");
     app.does_not_see(&["New Steam key"]);
-    // Search, Shelf, Try again, Hide.
-    app.cx.simulate_keystrokes("tab tab enter tab tab enter");
+    // Close the menu, Search, Shelf, Pinned, Try again, Hide.
+    app.cx
+        .simulate_keystrokes("tab tab tab enter tab tab tab enter");
     app.does_not_see(&["Stores", "1 incomplete game"]);
     app.sees(&["Pond Racer, 1 of 2, Not updated"]);
 }

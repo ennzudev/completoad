@@ -10,7 +10,7 @@ const FORM: &str = "New Steam key";
 
 impl App {
     /// With a key and both games, in the form to change the key.
-    fn changing_the_key(cx: &mut TestAppContext) -> Self {
+    pub(super) fn changing_the_key(cx: &mut TestAppContext) -> Self {
         let mut app = Self::connected(cx);
         app.click("menu-settings");
         app.click("change-key");
@@ -154,7 +154,7 @@ fn how_to_make_the_profile_public_goes_before_the_form(cx: &mut TestAppContext) 
     app.sees(&["Once you change it, come back here and sync.", FORM]);
     assert_eq!(app.new_key(), "abc");
     assert_eq!(
-        app.buttons()[5..],
+        app.buttons()[7..],
         [
             "Check the whole library",
             "Change key",

@@ -9,7 +9,7 @@ use completoad_core::{
 use super::{super::sync::Event, *};
 use crate::detail::DetailView;
 
-fn achievement(id: &str) -> Achievement {
+pub(super) fn achievement(id: &str) -> Achievement {
     Achievement {
         store_id: id.to_owned(),
         name: format!("Name {id}"),
@@ -21,7 +21,7 @@ fn achievement(id: &str) -> Achievement {
     }
 }
 
-fn unlocked(id: &str) -> Achievement {
+pub(super) fn unlocked(id: &str) -> Achievement {
     Achievement {
         progress: library::Progress::Unlocked { at: None },
         ..achievement(id)
@@ -29,7 +29,7 @@ fn unlocked(id: &str) -> Achievement {
 }
 
 /// Games to finish, in the order of their numbers.
-fn games(count: u32) -> impl FnOnce(&mut Library) {
+pub(super) fn games(count: u32) -> impl FnOnce(&mut Library) {
     move |library| {
         let games = listed(count);
         library.start_sync(Store::Steam, ACCOUNT, &games).unwrap();
@@ -137,6 +137,12 @@ impl App {
     pub(super) fn press(&mut self, keys: &str) {
         self.cx.simulate_keystrokes(keys);
         self.cx.run_until_parked_with_frame();
+    }
+
+    /// The addresses of the images that are in memory.
+    pub(super) fn images(&mut self) -> Vec<String> {
+        self.cx.run_until_parked_with_frame();
+        (self.home).read_with(&self.cx, |home, cx| home.images.read(cx).in_memory())
     }
 
     /// The name that a screen reader says for what has the focus.
@@ -250,24 +256,26 @@ fn the_keyboard_goes_from_the_menu_to_the_game_and_back(cx: &mut TestAppContext)
         said
     };
     let shelf = [
+        CLOSE_MENU,
         "Search",
         "Shelf",
+        "Pinned",
         "Sync",
         "Settings",
         "Game 1, 0 of 1",
         "Game 2, 0 of 2",
         "Game 3, 0 of 3",
-        "Search",
+        CLOSE_MENU,
     ];
-    assert_eq!(around(&mut app, "tab", 8), shelf);
+    assert_eq!(around(&mut app, "tab", 10), shelf);
     let back: Vec<_> = shelf.into_iter().rev().skip(1).collect();
-    assert_eq!(around(&mut app, "shift-tab", 7), back);
+    assert_eq!(around(&mut app, "shift-tab", 9), back);
 
     app.click("cover-steam-2");
     let secret = |id| format!("Secret, reveal the description of Name {id}");
-    let menu = ["Search", "Shelf", "Sync"].map(str::to_owned);
-    let game = [&[secret(0), secret(1)][..], &menu].concat();
-    assert_eq!(around(&mut app, "tab", 5), game);
+    let menu = [CLOSE_MENU, "Search", "Shelf", "Pinned", "Sync"].map(str::to_owned);
+    let game = [&["Pin".to_owned(), secret(0), secret(1)][..], &menu].concat();
+    assert_eq!(around(&mut app, "tab", 8), game);
 }
 
 #[gpui::test]
@@ -460,7 +468,7 @@ fn a_game_that_is_nowhere_goes_back_to_the_shelf(cx: &mut TestAppContext) {
     assert_eq!(app.detail(), None);
     app.does_not_see(&[NOT_OPENED, NOT_BROUGHT_IN]);
     app.press("tab");
-    assert_eq!(app.focused().as_deref(), Some("Search"));
+    assert_eq!(app.focused().as_deref(), Some(CLOSE_MENU));
 
     // Steam does not list it anymore.
     let mut app = App::open(cx, Some(KEY), |library| {
@@ -490,10 +498,13 @@ fn a_game_that_is_nowhere_goes_back_to_the_shelf(cx: &mut TestAppContext) {
     assert_eq!(app.focused(), in_menu);
 }
 
-/// What had the focus went away, and the keyboard goes on from the button that goes back.
+/// What had the focus went away, and the keyboard goes on from the button that goes back. Something
+/// is missing in the game, so the next one is the button to pin it.
 #[track_caller]
 fn goes_on_from_back(app: &mut App, next: &str) {
     assert_eq!(app.focused().as_deref(), Some("Shelf"));
+    app.press("tab");
+    assert_eq!(app.focused().as_deref(), Some("Pin"));
     app.press("tab");
     assert_eq!(app.focused().as_deref(), Some(next));
     app.press("escape");
@@ -530,7 +541,7 @@ fn the_focus_goes_to_the_way_back_when_a_secret_is_not_there_anymore(cx: &mut Te
     for changed in [unlocked("0"), not_a_secret] {
         let mut app = App::open(cx, Some(KEY), games(3));
         app.click("cover-steam-2");
-        app.press("tab");
+        app.press("tab tab");
         let secret = "Secret, reveal the description of Name 0";
         assert_eq!(app.focused().as_deref(), Some(secret));
         let mut library = app.start_sync();
@@ -548,7 +559,7 @@ fn the_focus_goes_to_the_way_back_when_its_button_stops_working(cx: &mut TestApp
     // The person uses it.
     let mut app = App::open(cx, Some(KEY), only(vec![unknown.clone()]));
     app.click("cover-steam-2");
-    app.press("tab");
+    app.press("tab tab");
     assert_eq!(app.focused().as_deref(), Some("Sync"));
     app.press("enter");
     app.sees(&["Pond Racer", "1 of 2"]);
@@ -557,7 +568,7 @@ fn the_focus_goes_to_the_way_back_when_its_button_stops_working(cx: &mut TestApp
     // Another sync starts.
     let mut app = App::open(cx, Some(KEY), only(vec![unknown]));
     app.click("cover-steam-2");
-    app.press("tab");
+    app.press("tab tab");
     assert_eq!(app.focused().as_deref(), Some("Sync"));
     let library = app.start_sync();
     app.receive(Event::Listed(Shelf::read(&library).unwrap()));
@@ -574,7 +585,7 @@ fn the_focus_goes_to_the_way_back_when_the_bar_to_jump_goes_away(cx: &mut TestAp
     let mut app = App::open(cx, Some(KEY), only(before));
     app.click("cover-steam-2");
     app.press("end");
-    app.press("tab");
+    app.press("tab tab");
     assert_eq!(app.focused().as_deref(), Some("Missing 31"));
     let mut library = app.start_sync();
     let after: Vec<_> = ["0", "1"]
@@ -615,7 +626,7 @@ fn what_has_the_focus_keeps_it_when_nobody_sees_it(cx: &mut TestAppContext) {
     let mut app = App::open(cx, Some(KEY), games(60));
     app.press("end");
     app.click("cover-steam-59");
-    app.press("tab");
+    app.press("tab tab");
     let secret = "Secret, reveal the description of Name 0";
     assert_eq!(app.focused().as_deref(), Some(secret));
     app.press("end");
@@ -632,9 +643,13 @@ fn what_has_the_focus_keeps_it_when_nobody_sees_it(cx: &mut TestAppContext) {
 fn the_focus_is_not_lost_in_the_shelf(cx: &mut TestAppContext) {
     let goes_on = |app: &mut App| {
         app.press("tab");
+        assert_eq!(app.focused().as_deref(), Some(CLOSE_MENU));
+        app.press("tab");
         assert_eq!(app.focused().as_deref(), Some("Search"));
         app.press("tab");
         assert_eq!(app.focused().as_deref(), Some("Shelf"));
+        app.press("tab");
+        assert_eq!(app.focused().as_deref(), Some("Pinned"));
         app.press("tab");
         assert_eq!(app.focused().as_deref(), Some("Try again"));
     };
@@ -749,7 +764,7 @@ fn a_secret_that_comes_back_can_have_the_focus(cx: &mut TestAppContext) {
     let all: Vec<_> = (0..60).map(|one| achievement(&one.to_string())).collect();
     let mut app = App::open(cx, Some(KEY), only(all.clone()));
     app.click("cover-steam-2");
-    app.press("tab");
+    app.press("tab tab");
     let secret = "Secret, reveal the description of Name 0";
     assert_eq!(app.focused().as_deref(), Some(secret));
     // The store takes it out of the game, and then puts it back.
@@ -757,7 +772,7 @@ fn a_secret_that_comes_back_can_have_the_focus(cx: &mut TestAppContext) {
     app.saved(&mut library, &all[1..]);
     assert_eq!(app.focused().as_deref(), Some("Shelf"));
     app.saved(&mut library, &all);
-    app.press("tab");
+    app.press("tab tab");
     assert_eq!(app.focused().as_deref(), Some(secret));
     app.press("end");
     assert!(!app.is_in_sight("secret-0"));
@@ -791,22 +806,17 @@ fn the_shelf_keeps_its_images_and_the_game_lets_go_of_its_own(cx: &mut TestAppCo
         }
     };
     let mut app = App::open(cx, Some(KEY), with_covers);
-    let in_memory = |app: &mut App| {
-        app.cx.run_until_parked_with_frame();
-        app.home
-            .read_with(&app.cx, |home, cx| home.images.read(cx).in_memory())
-    };
     let shelf = ["1/small.png", "2/small.png", "3/small.png"];
-    assert_eq!(in_memory(&mut app), shelf);
+    assert_eq!(app.images(), shelf);
     app.click("cover-steam-2");
     let mut with_game = [&shelf[..], &["2/icon.png", "2/large.png"]].concat();
     with_game.sort_unstable();
-    assert_eq!(in_memory(&mut app), with_game);
+    assert_eq!(app.images(), with_game);
     for back in ["back", "menu-shelf"] {
         app.click(back);
-        assert_eq!(in_memory(&mut app), shelf, "{back}");
+        assert_eq!(app.images(), shelf, "{back}");
         app.click("cover-steam-2");
     }
     app.click("menu-settings");
-    assert_eq!(in_memory(&mut app), shelf);
+    assert_eq!(app.images(), shelf);
 }

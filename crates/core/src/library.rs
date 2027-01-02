@@ -15,6 +15,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0003_shelf.sql"),
     include_str!("../migrations/0004_detail.sql"),
     include_str!("../migrations/0005_automatic_sync.sql"),
+    include_str!("../migrations/0006_pinned_games.sql"),
 ];
 
 /// The `application_id` of a library, which tells it apart from the database of another program.
@@ -343,7 +344,8 @@ impl Library {
         Ok(save_game(&self.connection, store, store_id, name)?)
     }
 
-    /// Saves the achievements of a game, and gives it its medal if they are all unlocked.
+    /// Saves the achievements of a game, and gives it its medal if they are all unlocked. If none is
+    /// missing, the game is no longer pinned.
     ///
     /// `all` must be the complete list. A medal is never taken away, so if the pending ones are left
     /// out, the game stays completed forever.
@@ -745,6 +747,51 @@ impl Library {
         Ok(games(&self.connection, filter, (store, store_id))?.pop())
     }
 
+    /// Pins a game after the others, if it has something missing. One that is already pinned stays in
+    /// its place.
+    pub fn pin(&mut self, store: Store, store_id: &str) -> Result<(), Error> {
+        // A sync can complete the game while the person looks at it.
+        self.connection.execute(
+            "INSERT INTO pinned_games (game_id)
+             SELECT id FROM games
+             WHERE store = ?1 AND store_id = ?2 AND EXISTS (
+                 SELECT 1 FROM achievements
+                 WHERE game_id = games.id AND NOT unlocked AND NOT removed
+             )
+             ON CONFLICT (game_id) DO NOTHING",
+            (store, store_id),
+        )?;
+        Ok(())
+    }
+
+    pub fn unpin(&mut self, store: Store, store_id: &str) -> Result<(), Error> {
+        self.connection.execute(
+            "DELETE FROM pinned_games WHERE game_id =
+                 (SELECT id FROM games WHERE store = ?1 AND store_id = ?2)",
+            (store, store_id),
+        )?;
+        Ok(())
+    }
+
+    /// The pinned games with their achievements, in the order in which they were pinned.
+    pub(crate) fn pinned_games(&self) -> Result<Vec<(Game, Vec<Achievement>)>, Error> {
+        self.at_one_moment(|library| {
+            let connection = &library.connection;
+            let pinned: Vec<i64> = connection
+                .prepare("SELECT game_id FROM pinned_games ORDER BY place")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            let mut all = Vec::new();
+            for id in pinned {
+                for game in games(connection, "games.id = ?1", [id])? {
+                    let achievements = achievements(connection, game.id)?;
+                    all.push((game, achievements));
+                }
+            }
+            Ok(all)
+        })
+    }
+
     /// The colors of the app. If this version does not know the ones that are saved, they are the
     /// ones of the system.
     pub fn theme(&self) -> Result<Theme, Error> {
@@ -779,6 +826,16 @@ impl Library {
 
     pub fn save_uses(&mut self, store: Store, is_on: bool) -> Result<(), Error> {
         self.save_on(use_of(store), is_on)
+    }
+
+    /// Whether the menu is open, and not only a strip with its icons. It is until the person closes
+    /// it.
+    pub fn menu_is_open(&self) -> Result<bool, Error> {
+        self.is_on("open menu")
+    }
+
+    pub fn save_menu_is_open(&mut self, is_open: bool) -> Result<(), Error> {
+        self.save_on("open menu", is_open)
     }
 
     /// If this version does not know what is saved, it is on, as when nothing is.
@@ -1149,6 +1206,10 @@ fn save_achievements(
     let saved = achievements(transaction, game)?;
     if let Some(medal) = earned_medal(medal(transaction, game)?, &saved, now) {
         save_medal(transaction, game, medal)?;
+    }
+    // Not the medal: one that the person already had does not say that nothing is missing now.
+    if !saved.iter().any(|one| one.progress == Progress::Pending) {
+        transaction.execute("DELETE FROM pinned_games WHERE game_id = ?1", [game.0])?;
     }
     Ok(())
 }
