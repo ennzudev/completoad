@@ -167,7 +167,9 @@ fn the_menu_opens_as_the_person_left_it(cx: &mut TestAppContext) {
     assert!(app.menu_is_open());
 }
 
-/// On Windows the top of the button is as high as the title bar, which would take its clicks.
+/// On Windows the top of the button is as high as the title bar, which would take its clicks. In the
+/// tests of Linux the system draws that bar, and there is nothing to look at.
+#[cfg(not(target_os = "linux"))]
 #[gpui::test]
 fn the_title_bar_leaves_the_button_of_the_menu_out(cx: &mut TestAppContext) {
     let mut app = App::open(cx, Some(KEY), with_pinned(3, &[1]));
