@@ -14,7 +14,7 @@ use gpui::{
 use tempfile::TempDir;
 
 use super::*;
-use crate::{colors::Colors, covers::tests::FakeServer, home::MENU_WIDTH};
+use crate::{colors::Colors, covers::tests::FakeServer, home::menu_width};
 
 /// 21 June 2022, at 8:05.
 const LAST: Timestamp = Timestamp(1_655_798_700);
@@ -25,9 +25,9 @@ const DAY: i64 = 24 * 60 * 60;
 struct Root(Entity<DetailView>);
 
 impl Render for Root {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let detail = div().flex_1().min_w_0().h_full().child(self.0.clone());
-        let menu = div().flex_none().w(MENU_WIDTH);
+        let menu = div().flex_none().w(menu_width(cx));
         let window = div().text_size(px(15.)).line_height(relative(1.45));
         window.size_full().flex().child(menu).child(detail)
     }

@@ -67,7 +67,7 @@ impl App {
     }
 
     /// Moves the focus with the keyboard until it is where it has to be.
-    fn focus_on(&mut self, label: &str) {
+    pub(super) fn focus_on(&mut self, label: &str) {
         for _ in 0..40 {
             if self.focused().as_deref() == Some(label) {
                 return;
@@ -420,7 +420,7 @@ fn the_focus_is_not_lost_with_a_notice_that_goes_away(cx: &mut TestAppContext) {
     app.it_happened();
     app.does_not_see(&[INCOMPLETE]);
     app.press("tab");
-    assert_eq!(app.focused().as_deref(), Some("Search"));
+    assert_eq!(app.focused().as_deref(), Some(CLOSE_MENU));
 }
 
 #[gpui::test]

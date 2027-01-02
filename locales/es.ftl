@@ -42,7 +42,7 @@ menu-connect-store = Conectar una tienda
 menu-check-progress = { $done } de { $total }
 # The button of the screen with what is missing in the pinned games.
 menu-pinned = Fijados
-# The same one, as a screen reader says it. $count is how many achievements are missing in all of them.
+# The same one, as a screen reader and the closed menu say it. $count is how many achievements are missing in all of them.
 menu-pinned-left = { $count ->
     [one] Fijados, falta { $count } logro
    *[other] Fijados, faltan { $count } logros
@@ -56,6 +56,18 @@ menu-pinned-game = { $count ->
 }
 # Takes the place of the list.
 menu-pinned-empty = Todavía ninguno.
+# The button that leaves only the icons of the menu, and the one that brings the rest back.
+# $shortcut is menu-shortcut.
+menu-close = Cerrar el menú ({ $shortcut })
+menu-open = Abrir el menú ({ $shortcut })
+menu-shortcut = Ctrl B
+# The same shortcut on a Mac.
+menu-shortcut-mac = ⌘ B
+# What the icons say when the menu is closed, if it is not the same as when it is open.
+# $shortcut is search-shortcut.
+menu-search = Buscar ({ $shortcut })
+menu-sync-last = Sincronizar (última vez: { ago })
+menu-syncing-count = Sincronizando, { $done } de { $total }
 
 ## The screen of the pinned games.
 

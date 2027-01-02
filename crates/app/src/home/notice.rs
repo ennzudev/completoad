@@ -199,19 +199,26 @@ impl Notice {
 impl Home {
     /// The most important thing to tell, if there is any.
     pub(super) fn notice(&self) -> Option<Notice> {
-        if !self.uses_steam.is_on {
+        let first = self.first_sync().map(Notice::syncing);
+        first.or_else(|| self.news())
+    }
+
+    /// The sync that is bringing everything for the first time, which the menu follows.
+    fn first_sync(&self) -> Option<&Syncing> {
+        let syncing = self.syncing.as_ref().filter(|_| self.uses_steam.is_on)?;
+        // Until there is a list, what stopped the one before still counts.
+        let has_news = self.stopped.is_none() || syncing.progress.is_some();
+        (self.last_sync.checked_at.is_none() && has_news).then_some(syncing)
+    }
+
+    /// The same as the notice, except how far a sync is.
+    pub(super) fn news(&self) -> Option<Notice> {
+        if !self.uses_steam.is_on || self.first_sync().is_some() {
             return None;
         }
-        if let Some(syncing) = &self.syncing {
-            // Until there is a list, what stopped the one before still counts.
-            let has_news = self.stopped.is_none() || syncing.progress.is_some();
-            if self.last_sync.checked_at.is_none() && has_news {
-                return Some(Notice::syncing(syncing));
-            }
-            // One that nobody asked for leaves what the menu says until it ends.
-            if !syncing.is_on_its_own {
-                return None;
-            }
+        // One that nobody asked for leaves what the menu says until it ends.
+        if (self.syncing.as_ref()).is_some_and(|syncing| !syncing.is_on_its_own) {
+            return None;
         }
         match self.key {
             // The buttons of the others need a key.

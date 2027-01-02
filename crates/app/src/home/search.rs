@@ -19,17 +19,14 @@ pub struct Searching {
 impl Home {
     /// Whether there is something to look for, and a menu to do it from.
     pub(super) fn can_search(&self, cx: &App) -> bool {
-        let has_menu = matches!(
-            self.screen,
-            Screen::Shelf | Screen::Pinned | Screen::Settings | Screen::Game(_)
-        );
-        has_menu && !self.shelf.read(cx).is_empty()
+        self.has_menu() && !self.shelf.read(cx).is_empty()
     }
 
     pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.searching.is_some() || !self.can_search(cx) {
             return;
         }
+        self.close_notice(window, cx);
         let (texts, images) = (self.texts.clone(), self.images.clone());
         let folder = self.folder.clone();
         let search = cx.new(|cx| SearchBox::new(texts, images, folder, window, cx));

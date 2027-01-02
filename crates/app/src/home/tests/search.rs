@@ -129,7 +129,10 @@ impl App {
         })
     }
 
-    fn labels(&mut self, is_one: impl Fn(&gpui::accesskit::Node) -> bool) -> Vec<String> {
+    pub(super) fn labels(
+        &mut self,
+        is_one: impl Fn(&gpui::accesskit::Node) -> bool,
+    ) -> Vec<String> {
         self.cx.run_until_parked_with_frame();
         self.cx.update(|window, _| {
             let tree = window.last_a11y_tree_update().expect("there was a frame");
@@ -246,7 +249,7 @@ fn there_is_no_search_without_games(cx: &mut TestAppContext) {
     // The first games arrive.
     app.write(KEY, "a-frog");
     app.click("connect");
-    assert_eq!(app.buttons()[0], "Search");
+    assert_eq!(app.buttons()[1], "Search");
     app.press(OPEN);
     assert!(app.is_in_the_search());
     app.press("escape");
@@ -334,7 +337,7 @@ fn the_keyboard_chooses_a_result(cx: &mut TestAppContext) {
 }
 
 impl App {
-    fn is_drawn(&mut self, selector: &'static str) -> bool {
+    pub(super) fn is_drawn(&mut self, selector: &'static str) -> bool {
         self.cx.run_until_parked_with_frame();
         self.cx.debug_bounds(selector).is_some()
     }
@@ -762,7 +765,7 @@ fn the_shelf_is_behind_if_the_game_goes_away(cx: &mut TestAppContext) {
     app.press("escape");
     assert!(app.is_in_sight("cover-steam-1"));
     app.press("tab");
-    assert_eq!(app.focused().as_deref(), Some("Search"));
+    assert_eq!(app.focused().as_deref(), Some(CLOSE_MENU));
 }
 
 impl App {

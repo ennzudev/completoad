@@ -44,7 +44,7 @@ struct Situation {
 
 impl App {
     /// With a key and both games, in a language.
-    fn synced(language: &str, cx: &mut TestAppContext) -> Self {
+    pub(super) fn synced(language: &str, cx: &mut TestAppContext) -> Self {
         let mut app = Self::open_in(language, cx, Some(KEY), |_| {});
         app.click("menu-sync");
         app.steam.calls();
@@ -52,7 +52,7 @@ impl App {
     }
 
     /// Someone plays, and the sync that looks for what is new finds a problem.
-    fn sync_with(&mut self, break_steam: impl Fn(&FakeSteam)) {
+    pub(super) fn sync_with(&mut self, break_steam: impl Fn(&FakeSteam)) {
         self.steam.plays();
         break_steam(&self.steam);
         self.click("menu-sync");
@@ -494,6 +494,7 @@ fn there_is_only_one_notice_and_the_error_goes_first(cx: &mut TestAppContext) {
     assert_eq!(
         app.buttons(),
         [
+            CLOSE_MENU,
             "Search",
             "Shelf",
             "Pinned",
@@ -554,7 +555,8 @@ fn hiding_the_incomplete_games_does_not_hide_the_ones_that_come_later(cx: &mut T
     app.does_not_see(&[one, two]);
 }
 
-const NOT_SAVED: [&str; 2] = ["Could not save", "Check that there is space on the disk."];
+pub(super) const NOT_SAVED: [&str; 2] =
+    ["Could not save", "Check that there is space on the disk."];
 
 #[gpui::test]
 fn hiding_says_when_it_is_not_saved(cx: &mut TestAppContext) {
@@ -566,7 +568,15 @@ fn hiding_says_when_it_is_not_saved(cx: &mut TestAppContext) {
     app.click("notice-hide");
     app.sees(&NOT_SAVED);
     app.does_not_see(&[incomplete]);
-    let buttons = ["Search", "Shelf", "Pinned", "Try again", "Sync", "Settings"];
+    let buttons = [
+        CLOSE_MENU,
+        "Search",
+        "Shelf",
+        "Pinned",
+        "Try again",
+        "Sync",
+        "Settings",
+    ];
     assert_eq!(app.buttons(), buttons);
     app.click("notice-button");
     app.sees(&NOT_SAVED);
@@ -673,13 +683,13 @@ fn the_keyboard_reaches_the_whole_menu(cx: &mut TestAppContext) {
     let mut app = App::synced("en", cx);
     app.sync_with(|steam| steam.answer("GetPlayerAchievements 2", 200, None, ""));
 
-    // Search, Shelf, Pinned, Try again.
-    app.cx.simulate_keystrokes("tab tab tab tab enter");
+    // Close the menu, Search, Shelf, Pinned, Try again.
+    app.cx.simulate_keystrokes("tab tab tab tab tab enter");
     assert_eq!(app.steam.calls()[0], "GetOwnedGames");
-    // The one that started it is not there anymore, so it starts again: Search, Shelf,
-    // Pinned, Try again, Hide, Sync, Settings.
+    // The one that started it is not there anymore, so it starts again: Close the
+    // menu, Search, Shelf, Pinned, Try again, Hide, Sync, Settings.
     app.cx
-        .simulate_keystrokes("tab tab tab tab tab tab tab enter");
+        .simulate_keystrokes("tab tab tab tab tab tab tab tab enter");
     app.sees(&["Stores"]);
     // Light, Dark, Same as the system, Sync automatically, Check, Change key.
     app.cx.simulate_keystrokes("tab tab enter");
@@ -689,9 +699,9 @@ fn the_keyboard_reaches_the_whole_menu(cx: &mut TestAppContext) {
     // Paste, Save, Cancel.
     app.cx.simulate_keystrokes("tab tab enter");
     app.does_not_see(&["New Steam key"]);
-    // Search, Shelf, Pinned, Try again, Hide.
+    // Close the menu, Search, Shelf, Pinned, Try again, Hide.
     app.cx
-        .simulate_keystrokes("tab tab enter tab tab tab enter");
+        .simulate_keystrokes("tab tab tab enter tab tab tab enter");
     app.does_not_see(&["Stores", "1 incomplete game"]);
     app.sees(&["Pond Racer, 1 of 2, Not updated"]);
 }

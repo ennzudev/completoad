@@ -241,7 +241,8 @@ fn the_list_of_the_menu_scrolls_and_the_rest_stays(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_keyboard_reaches_every_pinned_game(cx: &mut TestAppContext) {
     let mut app = with_a_full_menu(cx);
-    app.press("tab tab tab");
+    // Close the menu, Search, Shelf, Pinned.
+    app.press("tab tab tab tab");
     let screen = "Pinned, 120 achievements to go";
     assert_eq!(app.focused().as_deref(), Some(screen));
     let is_seen = |app: &mut App, id: u32| {

@@ -250,6 +250,7 @@ fn the_keyboard_goes_from_the_menu_to_the_game_and_back(cx: &mut TestAppContext)
         said
     };
     let shelf = [
+        CLOSE_MENU,
         "Search",
         "Shelf",
         "Pinned",
@@ -258,17 +259,17 @@ fn the_keyboard_goes_from_the_menu_to_the_game_and_back(cx: &mut TestAppContext)
         "Game 1, 0 of 1",
         "Game 2, 0 of 2",
         "Game 3, 0 of 3",
-        "Search",
+        CLOSE_MENU,
     ];
-    assert_eq!(around(&mut app, "tab", 9), shelf);
+    assert_eq!(around(&mut app, "tab", 10), shelf);
     let back: Vec<_> = shelf.into_iter().rev().skip(1).collect();
-    assert_eq!(around(&mut app, "shift-tab", 8), back);
+    assert_eq!(around(&mut app, "shift-tab", 9), back);
 
     app.click("cover-steam-2");
     let secret = |id| format!("Secret, reveal the description of Name {id}");
-    let menu = ["Search", "Shelf", "Pinned", "Sync"].map(str::to_owned);
+    let menu = [CLOSE_MENU, "Search", "Shelf", "Pinned", "Sync"].map(str::to_owned);
     let game = [&["Pin".to_owned(), secret(0), secret(1)][..], &menu].concat();
-    assert_eq!(around(&mut app, "tab", 7), game);
+    assert_eq!(around(&mut app, "tab", 8), game);
 }
 
 #[gpui::test]
@@ -461,7 +462,7 @@ fn a_game_that_is_nowhere_goes_back_to_the_shelf(cx: &mut TestAppContext) {
     assert_eq!(app.detail(), None);
     app.does_not_see(&[NOT_OPENED, NOT_BROUGHT_IN]);
     app.press("tab");
-    assert_eq!(app.focused().as_deref(), Some("Search"));
+    assert_eq!(app.focused().as_deref(), Some(CLOSE_MENU));
 
     // Steam does not list it anymore.
     let mut app = App::open(cx, Some(KEY), |library| {
@@ -635,6 +636,8 @@ fn what_has_the_focus_keeps_it_when_nobody_sees_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_focus_is_not_lost_in_the_shelf(cx: &mut TestAppContext) {
     let goes_on = |app: &mut App| {
+        app.press("tab");
+        assert_eq!(app.focused().as_deref(), Some(CLOSE_MENU));
         app.press("tab");
         assert_eq!(app.focused().as_deref(), Some("Search"));
         app.press("tab");

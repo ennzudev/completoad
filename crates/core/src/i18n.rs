@@ -261,6 +261,13 @@ text_ids! {
     MenuPinnedGames => "menu-pinned-games",
     MenuPinnedGame { name: String, count } => "menu-pinned-game",
     MenuPinnedEmpty => "menu-pinned-empty",
+    MenuClose { shortcut: String } => "menu-close",
+    MenuOpen { shortcut: String } => "menu-open",
+    MenuShortcut => "menu-shortcut",
+    MenuShortcutMac => "menu-shortcut-mac",
+    MenuSearch { shortcut: String } => "menu-search",
+    MenuSyncLast { ago: Ago } => "menu-sync-last",
+    MenuSyncingCount { done, total } => "menu-syncing-count",
 
     PinnedTitle { missing, games } => "pinned-title",
     PinnedTitleEmpty => "pinned-title-empty",

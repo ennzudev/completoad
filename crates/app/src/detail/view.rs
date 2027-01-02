@@ -21,7 +21,7 @@ use crate::{
     colors::Colors,
     covers::{Place, Shown},
     home::{
-        MENU_WIDTH, Style, accessible, around, button, cup, empty_button, keep_focus, not_saved,
+        Style, accessible, around, button, cup, empty_button, keep_focus, menu_width, not_saved,
         ring, section_title,
     },
     scrollbar::scrollbar,
@@ -934,7 +934,7 @@ fn lines(text: &str, width: f32) -> f32 {
 impl Render for DetailView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let window_size = window.viewport_size();
-        let space = f32::from(window_size.width - MENU_WIDTH);
+        let space = f32::from(window_size.width - menu_width(cx));
         let cover = (f32::from(window_size.height) / 1.5).min(space * WIDEST_COVER);
         self.fit((space - cover - 2. * SIDE).max(1.), cx);
         self.keep_focused(window);

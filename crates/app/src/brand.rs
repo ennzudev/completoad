@@ -90,6 +90,7 @@ fn drawing(source: &str) -> Arc<Image> {
 
 #[derive(Clone, Copy)]
 pub enum Icon {
+    Menu,
     Search,
     Shelf,
     Sync,
@@ -113,6 +114,7 @@ const PINNED: &str = include_str!("../assets/icons/pinned.svg");
 impl Icon {
     fn source(self) -> &'static [u8] {
         match self {
+            Self::Menu => include_bytes!("../assets/icons/menu.svg"),
             Self::Search => include_bytes!("../assets/icons/search.svg"),
             Self::Shelf => include_bytes!("../assets/icons/shelf.svg"),
             Self::Sync => include_bytes!("../assets/icons/sync.svg"),

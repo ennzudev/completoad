@@ -11,7 +11,7 @@ use super::{
 };
 
 /// One that is missing and is not a secret.
-fn pending(id: &str) -> Achievement {
+pub(super) fn pending(id: &str) -> Achievement {
     Achievement {
         secret: Some(false),
         rarity: Some(125),
@@ -20,7 +20,7 @@ fn pending(id: &str) -> Achievement {
 }
 
 /// One that is missing for each number, in that order.
-fn all_pending(count: u32) -> Vec<Achievement> {
+pub(super) fn all_pending(count: u32) -> Vec<Achievement> {
     (0..count).map(|id| pending(&format!("{id:03}"))).collect()
 }
 
@@ -510,7 +510,7 @@ fn everything_in_the_screen_works_with_the_keyboard(cx: &mut TestAppContext) {
         app.sees_what_has_the_focus();
     }
     app.press("tab");
-    assert_eq!(app.focused().as_deref(), Some("Search"));
+    assert_eq!(app.focused().as_deref(), Some(CLOSE_MENU));
     for before in expected.iter().rev() {
         app.press("shift-tab");
         assert_eq!(app.focused().as_ref(), Some(before));

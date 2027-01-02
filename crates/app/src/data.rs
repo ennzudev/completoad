@@ -43,6 +43,7 @@ pub struct Opened {
     pub theme: Theme,
     pub syncs_on_its_own: bool,
     pub uses_steam: bool,
+    pub menu_is_open: bool,
     pub covers: Arc<Covers>,
 }
 
@@ -105,6 +106,7 @@ fn open(folder: Option<&Path>) -> Result<Opened, Box<dyn Error>> {
         theme: library.theme()?,
         syncs_on_its_own: library.syncs_on_its_own()?,
         uses_steam: library.uses(Store::Steam)?,
+        menu_is_open: library.menu_is_open()?,
         library,
         contents,
         covers: Arc::new(Covers::open(folder)),

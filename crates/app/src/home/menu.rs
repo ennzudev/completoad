@@ -1,25 +1,58 @@
-//! The menu at the left of the window. It is dark in both themes.
+//! The menu at the left of the window, open or closed. It is dark in both themes.
 
 use std::time::Duration;
 
 use completoad_core::i18n::TextId;
 use gpui::{
-    Context, Div, FontWeight, Pixels, Rgba, Role, Stateful, TimedTransformation, Transformation,
-    div, prelude::*, px, relative, rgb, rgba,
+    App, Bounds, Context, Div, FontWeight, Global, Pixels, Rgba, Role, Stateful,
+    TimedTransformation, Transformation, Window, div, point, prelude::*, px, relative, rgb, rgba,
+    size,
 };
 
 use super::{
     Action, Home, SavedKey, Screen,
     notice::Notice,
+    strip,
     view::{ring, says_how_far},
 };
 use crate::{
     brand::{self, Icon},
     colors::Colors,
     shelf::progress_bar,
+    title_bar,
 };
 
-pub const MENU_WIDTH: Pixels = px(252.);
+/// How wide the menu is when it is open.
+const WIDTH: Pixels = px(252.);
+/// The space around what it has.
+const SIDE: Pixels = px(12.);
+pub(super) const TOP: Pixels = if cfg!(target_os = "macos") {
+    // The buttons of the window are there.
+    px(38.)
+} else {
+    px(16.)
+};
+/// The button that closes it.
+const CLOSE: Pixels = px(36.);
+
+/// Whether the person closed the menu.
+struct IsClosed(bool);
+
+impl Global for IsClosed {}
+
+pub fn is_open(cx: &App) -> bool {
+    cx.try_global().is_none_or(|IsClosed(is_closed)| !is_closed)
+}
+
+pub(super) fn set_open(is_open: bool, cx: &mut App) {
+    cx.set_global(IsClosed(!is_open));
+    cx.refresh_windows();
+}
+
+/// How wide the menu is now. What goes beside it has the rest of the window.
+pub fn menu_width(cx: &App) -> Pixels {
+    if is_open(cx) { WIDTH } else { strip::WIDTH }
+}
 
 /// How long the icon takes to turn once.
 const TURN: Duration = Duration::from_secs(1);
@@ -29,9 +62,9 @@ pub struct Dark {
     pub text: Rgba,
     pub muted: Rgba,
     pub line: Rgba,
-    notice: Rgba,
+    pub notice: Rgba,
     pub hover: Rgba,
-    error: Rgba,
+    pub error: Rgba,
 }
 
 pub fn dark() -> Dark {
@@ -46,9 +79,12 @@ pub fn dark() -> Dark {
 }
 
 /// What a button of the menu does now.
-enum Use {
+#[derive(Clone, Copy)]
+pub(super) enum Use {
     /// It looks like a field, and opens the search.
     Search,
+    /// The same as a free one, which stands out less.
+    Quiet,
     /// It opens the screen that is open.
     Current,
     Free,
@@ -57,17 +93,86 @@ enum Use {
 }
 
 impl Home {
-    pub(super) fn menu(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn menu(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let menu = if is_open(cx) {
+            self.open_menu(window, cx)
+        } else {
+            self.strip(window, cx)
+        };
+        menu.track_focus(&self.strip.menu)
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .pt(TOP)
+            .pb(px(12.))
+            .bg(menu_background(&Colors::of(cx)))
+            .text_color(dark().text)
+    }
+
+    /// Opens the menu if it is closed, or closes it. What had the focus there may not be there
+    /// anymore.
+    pub(super) fn switch_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.searching.is_some() || !self.has_menu() {
+            return;
+        }
+        if self.strip.menu.contains_focused(window, cx) {
+            window.focus(&self.strip.handle("menu-switch"), cx);
+        }
+        self.close_notice(window, cx);
+        let is_open = !is_open(cx);
+        set_open(is_open, cx);
+        cx.notify();
+        self.save(
+            move |library| library.save_menu_is_open(is_open),
+            |_, _| {},
+            cx,
+        );
+    }
+
+    /// Where the button that closes the menu is, if the title bar would be on top of it.
+    pub(super) fn button_under_the_title_bar(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        let is_under = self.has_menu() && is_open(cx) && TOP < title_bar::HEIGHT;
+        let corner = point(WIDTH - SIDE - CLOSE, TOP);
+        is_under.then(|| Bounds::new(corner, size(CLOSE, CLOSE)))
+    }
+
+    /// The button that closes the menu, or the one that opens it.
+    pub(super) fn switch_button(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (shortcut, keys) = if cfg!(target_os = "macos") {
+            (TextId::MenuShortcutMac, "Meta+B")
+        } else {
+            (TextId::MenuShortcut, "Control+B")
+        };
+        let shortcut = self.texts.get(shortcut);
+        let is_open = is_open(cx);
+        let (label, size) = if is_open {
+            (TextId::MenuClose { shortcut }, CLOSE)
+        } else {
+            (TextId::MenuOpen { shortcut }, strip::BUTTON)
+        };
+        let label = self.texts.get(label);
+        let (id, icon) = ("menu-switch", Icon::Menu);
+        let button = self.bare_button(id, label.clone(), icon, Use::Quiet, Self::switch_menu, cx);
+        self.with_name(button, id, label, size, window, cx)
+            .aria_keyshortcuts(keys)
+            .aria_expanded(is_open)
+    }
+
+    /// Which screen is open.
+    pub(super) fn use_of(&self, is_current: bool) -> Use {
+        if is_current { Use::Current } else { Use::Free }
+    }
+
+    fn open_menu(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let colors = Colors::of(cx);
-        let background = menu_background(&colors);
-        let current = |is_it| if is_it { Use::Current } else { Use::Free };
 
         let search = self.can_search(cx).then(|| self.search_field(cx));
         let shelf = self.menu_button(
             Action::ShowShelf,
             TextId::MenuShelf,
             Icon::Shelf,
-            current(matches!(self.screen, Screen::Shelf)),
+            self.use_of(matches!(self.screen, Screen::Shelf)),
             cx,
         );
         let missing = self.pinned.missing();
@@ -76,7 +181,7 @@ impl Home {
                 Action::ShowPinned,
                 TextId::MenuPinned,
                 Icon::Pinned,
-                current(matches!(self.screen, Screen::Pinned)),
+                self.use_of(matches!(self.screen, Screen::Pinned)),
                 cx,
             )
             .when(missing > 0, |button| {
@@ -101,28 +206,23 @@ impl Home {
             Action::ShowSettings,
             TextId::MenuSettings,
             Icon::Settings,
-            current(matches!(self.screen, Screen::Settings)),
+            self.use_of(matches!(self.screen, Screen::Settings)),
             cx,
         );
         let notice = self.notice().map(|notice| self.menu_notice(notice, cx));
-        div()
+        let logo = div()
             .flex_none()
-            .w(MENU_WIDTH)
-            .h_full()
             .flex()
-            .flex_col()
-            .px(px(12.))
-            .pt(px(16.))
-            .pb(px(12.))
-            .bg(background)
-            .text_color(dark().text)
-            .child(
-                brand::logo(true)
-                    .mx(px(8.))
-                    .mb(px(20.))
-                    // The buttons of the window are there.
-                    .when(cfg!(target_os = "macos"), |logo| logo.mt(px(22.))),
-            )
+            .items_center()
+            .justify_between()
+            .pl(px(8.))
+            .mb(px(16.))
+            .child(brand::logo(true))
+            .child(self.switch_button(window, cx));
+        div()
+            .w(WIDTH)
+            .px(SIDE)
+            .child(logo)
             .children(search)
             .child(shelf)
             .child(pinned)
@@ -141,11 +241,7 @@ impl Home {
     }
 
     fn search_field(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (shortcut, keys) = if cfg!(target_os = "macos") {
-            (TextId::SearchShortcutMac, "Meta+K")
-        } else {
-            (TextId::SearchShortcut, "Control+K")
-        };
+        let (shortcut, keys) = SEARCH_KEYS;
         let label = TextId::SearchField;
         self.menu_button(Action::Search, label, Icon::Search, Use::Search, cx)
             .aria_keyshortcuts(keys)
@@ -160,7 +256,8 @@ impl Home {
             )
     }
 
-    fn sync_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// What the button to sync says and does, and whether it does it now.
+    pub(super) fn use_of_sync(&self) -> (TextId, Action, Use) {
         let (label, action) = match self.key {
             _ if !self.uses_steam.is_on => (TextId::MenuConnectStore, Action::ShowSettings),
             _ if self.syncing.is_some() => (TextId::MenuSyncing, Action::Sync),
@@ -172,6 +269,11 @@ impl Home {
         } else {
             Use::Off
         };
+        (label, action, use_now)
+    }
+
+    fn sync_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (label, action, use_now) = self.use_of_sync();
         let id = "menu-sync";
         let button = self.menu_button_with_id(id, action, label, Icon::Sync, use_now, cx);
         let Some(beside) = self.beside_sync() else {
@@ -229,10 +331,31 @@ impl Home {
         use_now: Use,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let label = self.texts.get(label);
+        let run = move |home: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            home.run(action, window, cx);
+        };
+        self.bare_button(id, label.clone(), icon, use_now, run, cx)
+            .gap(px(11.))
+            .h(px(38.))
+            .px(px(10.))
+            .child(label)
+    }
+
+    /// A button of the menu that only has its icon.
+    pub(super) fn bare_button(
+        &self,
+        id: &'static str,
+        label: String,
+        icon: Icon,
+        use_now: Use,
+        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let colors = Colors::of(cx);
         let color = match use_now {
             Use::Current => colors.on_brand,
-            Use::Search => dark().muted,
+            Use::Search | Use::Quiet => dark().muted,
             Use::Free | Use::Off => dark().text,
         };
         let is_syncing = self.syncing.is_some() && self.uses_steam.is_on;
@@ -242,24 +365,24 @@ impl Home {
                 TimedTransformation::rotation(TURN, Transformation::default()).with_max_fps(30.),
             )
         });
+        let icon = icon.when(matches!(use_now, Use::Quiet), |icon| {
+            icon.group_hover(id, |icon| icon.text_color(dark().text))
+        });
         let around = ring(menu_background(&colors), dark().text);
-        let label = self.texts.get(label);
+        let is_on = !matches!(use_now, Use::Off);
         div()
             .id(id)
+            .group(id)
             .debug_selector(|| id.to_owned())
             .role(Role::Button)
-            .aria_label(label.clone())
+            .aria_label(label)
             .flex()
             .items_center()
-            .gap(px(11.))
             .flex_none()
-            .h(px(38.))
-            .px(px(10.))
             .rounded(px(7.))
             .text_color(color)
             .font_weight(FontWeight::MEDIUM)
             .child(icon)
-            .child(label)
             .map(|button| match use_now {
                 Use::Search => button
                     .bg(dark().notice)
@@ -270,26 +393,23 @@ impl Home {
                     .aria_selected(true)
                     .bg(colors.brand)
                     .font_weight(FontWeight::SEMIBOLD),
-                Use::Free => button.hover(|button| button.bg(dark().hover)),
+                Use::Free | Use::Quiet => button.hover(|button| button.bg(dark().hover)),
                 Use::Off => button.aria_disabled(true),
             })
-            .when(
-                !matches!(use_now, Use::Off) || self.keeps_focus(),
-                |button| {
-                    button
-                        .focusable()
-                        .focus_visible(|button| button.shadow(around))
-                },
-            )
-            .when(!matches!(use_now, Use::Off), |button| {
+            // An icon of the closed menu is always there, so there is no reason to lose it.
+            .when(is_on || self.keeps_focus() || !is_open(cx), |button| {
                 button
-                    .tab_stop(true)
+                    .track_focus(&self.strip.handle(id).tab_stop(is_on))
+                    .focus_visible(|button| button.shadow(around))
+            })
+            .when(is_on, |button| {
+                button
                     .cursor_pointer()
-                    .on_click(cx.listener(move |home, _, window, cx| home.run(action, window, cx)))
+                    .on_click(cx.listener(move |home, _, window, cx| run(home, window, cx)))
             })
     }
 
-    fn menu_notice(&self, notice: Notice, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn menu_notice(&self, notice: Notice, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = Colors::of(cx);
         let icon_color = if notice.is_error {
             dark().error
@@ -372,20 +492,30 @@ impl Home {
             .rounded(px(7.))
             .child(label)
             .when(!is_on, |button| button.aria_disabled(true).opacity(0.55))
-            .when(is_on || self.keeps_focus(), |button| {
+            // The one that opens beside the closed menu gives it the focus, whatever it does now.
+            .when(is_on || self.keeps_focus() || !is_open(cx), |button| {
                 button
-                    .focusable()
+                    .track_focus(&self.strip.handle(id).tab_stop(is_on))
                     .focus_visible(|button| button.shadow(ring(dark().notice, dark().text)))
             })
             .when(is_on, |button| {
                 button
-                    .tab_stop(true)
                     .cursor_pointer()
                     .hover(|button| button.opacity(0.9))
-                    .on_click(cx.listener(move |home, _, window, cx| home.run(action, window, cx)))
+                    .on_click(cx.listener(move |home, _, window, cx| {
+                        home.close_notice(window, cx);
+                        home.run(action, window, cx);
+                    }))
             })
     }
 }
+
+/// The shortcut of the search, as it is written and as a screen reader knows it.
+pub(super) const SEARCH_KEYS: (TextId, &str) = if cfg!(target_os = "macos") {
+    (TextId::SearchShortcutMac, "Meta+K")
+} else {
+    (TextId::SearchShortcut, "Control+K")
+};
 
 pub fn menu_background(colors: &Colors) -> Rgba {
     if colors.dark {

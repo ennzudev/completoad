@@ -17,7 +17,7 @@ use gpui::{
 
 use super::{
     Home, Screen,
-    menu::{dark, menu_background},
+    menu::{self, dark, menu_background},
     view::ring,
 };
 use crate::{
@@ -237,7 +237,11 @@ impl Home {
 
     /// Asks for the covers of the menu that are seen or are about to be.
     pub(super) fn show_images_of_menu(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let games = &self.pinned.games;
+        let games = if menu::is_open(cx) {
+            &self.pinned.games[..]
+        } else {
+            &[]
+        };
         let near = rows::near(&self.menu_list.list, games, |_| ROW, window);
         let scale = window.scale_factor();
         let size = size(COVER.0, COVER.1).map(|side| (side * scale).round() as u32);

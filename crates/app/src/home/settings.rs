@@ -132,7 +132,7 @@ impl Home {
     }
 
     /// Saves something even if a sync has the library, and then says whether it could not.
-    fn save(
+    pub(super) fn save(
         &mut self,
         save: impl FnOnce(&mut Library) -> Result<(), library::Error> + Send + 'static,
         then: impl FnOnce(&mut Self, bool) + 'static,

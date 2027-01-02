@@ -295,7 +295,7 @@ fn trying_again_asks_about_the_same_games(cx: &mut TestAppContext) {
         app.steam.list();
         app.steam.calls();
         app.click("notice-button");
-        assert_eq!(app.buttons()[..4], ["Search", "Shelf", "Pinned", "Sync"]);
+        assert_eq!(app.buttons()[1..5], ["Search", "Shelf", "Pinned", "Sync"]);
         achievements_of(&app.steam.calls()).len()
     };
     for (button, games) in [("check", 2), ("menu-sync", 0)] {

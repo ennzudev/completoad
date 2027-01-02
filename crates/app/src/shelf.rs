@@ -22,6 +22,7 @@ use crate::{
     brand,
     colors::Colors,
     covers::{CoverImages, Place as Shows, Shown, Wanted},
+    home::menu_width,
     rows::{self, Edges, Move},
     scrollbar::{Grab, scrollbar},
 };
@@ -755,7 +756,7 @@ fn color_of(store_id: &str) -> u32 {
 
 impl Render for ShelfView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let width = window.viewport_size().width - crate::home::MENU_WIDTH;
+        let width = window.viewport_size().width - menu_width(cx);
         self.fit((f32::from(width) - 2. * SIDE).max(1.));
         self.keep_focused(window);
         let near = self.covers_near(window);

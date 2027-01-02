@@ -17,7 +17,7 @@ use crate::{
     colors::Colors,
     covers::{Place, Shown, Wanted},
     detail::icon_of,
-    home::{MENU_WIDTH, Style, accessible, button, ring, section_title},
+    home::{Style, accessible, button, menu_width, ring, section_title},
     rows,
     scrollbar::scrollbar,
     shelf::{BigCover, outline},
@@ -278,7 +278,7 @@ impl PinnedView {
         let said = format!("{number} {title}");
 
         let whole = f32::from(window.viewport_size().width);
-        let screen = whole - f32::from(MENU_WIDTH);
+        let screen = whole - f32::from(menu_width(cx));
         let (letters, outside) = number_size(screen);
         let number_end = SIDE - outside + width_of_number(&number, letters, window);
         let title_start = number_end + AFTER_NUMBER;
@@ -642,7 +642,7 @@ fn link(id: &'static str, colors: &Colors) -> Stateful<Div> {
 
 impl Render for PinnedView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let screen: Pixels = window.viewport_size().width - MENU_WIDTH;
+        let screen: Pixels = window.viewport_size().width - menu_width(cx);
         self.fit((f32::from(screen) - 2. * SIDE).max(1.), cx);
         self.keep_focused(window);
         let near = self.images_near(window);

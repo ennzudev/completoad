@@ -3,6 +3,7 @@
 
 mod alone;
 mod check;
+mod closed_menu;
 mod game;
 mod notices;
 mod pinned;
@@ -225,6 +226,7 @@ impl App {
             theme: library.theme().unwrap(),
             syncs_on_its_own: library.syncs_on_its_own().unwrap(),
             uses_steam: library.uses(Store::Steam).unwrap(),
+            menu_is_open: library.menu_is_open().unwrap(),
             contents: Contents::read(&library).unwrap(),
             pinned: Pinned::read(&library).unwrap(),
             library,
@@ -463,6 +465,12 @@ fn listed(count: u32) -> Vec<ListedGame> {
         .collect()
 }
 
+/// What the button that closes the menu says.
+const CLOSE_MENU: &str = if cfg!(target_os = "macos") {
+    "Close the menu (⌘ B)"
+} else {
+    "Close the menu (Ctrl B)"
+};
 const CONNECT: &str = "Connect and bring in my games";
 /// What the shelf has with both games.
 const BOTH_GAMES: [&str; 4] = [
@@ -555,6 +563,7 @@ fn without_a_key_it_asks_for_one(cx: &mut TestAppContext) {
     assert_eq!(
         app.buttons(),
         [
+            CLOSE_MENU,
             "Shelf",
             "Pinned",
             "Connect a store",
@@ -608,7 +617,7 @@ fn connecting_saves_the_key_and_brings_the_games(cx: &mut TestAppContext) {
     app.sees(&BOTH_GAMES);
     assert_eq!(
         app.buttons(),
-        ["Search", "Shelf", "Pinned", "Sync", "Settings"]
+        [CLOSE_MENU, "Search", "Shelf", "Pinned", "Sync", "Settings"]
     );
     app.does_not_see(&["Error", CONNECT]);
     let saved = Some((ACCOUNT.to_owned(), KEY.to_owned()));
@@ -676,9 +685,9 @@ fn everything_works_with_the_keyboard(cx: &mut TestAppContext) {
     app.cx.simulate_keystrokes("enter");
     app.sees(&BOTH_GAMES);
 
-    // Search, Shelf, Pinned, Sync.
+    // Close the menu, Search, Shelf, Pinned, Sync.
     app.steam.calls();
-    app.cx.simulate_keystrokes("tab tab tab tab enter");
+    app.cx.simulate_keystrokes("tab tab tab tab tab enter");
     app.sees(&BOTH_GAMES);
     assert_eq!(app.steam.calls()[0], "GetOwnedGames");
 }

@@ -4,13 +4,13 @@ use std::ops::Range;
 
 use completoad_core::i18n::{TextId, Texts};
 use gpui::{
-    BoxShadow, Context, Div, ElementId, FontWeight, HighlightStyle, Rgba, Role, SharedString,
-    Stateful, StyledText, Svg, Text, Window, div, prelude::*, px, relative, svg,
+    BoxShadow, Context, Div, ElementId, FontWeight, HighlightStyle, KeyContext, Rgba, Role,
+    SharedString, Stateful, StyledText, Svg, Text, Window, div, prelude::*, px, relative, svg,
 };
 
 use super::{
-    Action, ChooseBeside, CloseGame, FocusNext, FocusPrevious, Home, OpenSearch, SavedKey, Screen,
-    Scroll,
+    Action, ChooseBeside, CloseGame, CloseNotice, FocusNext, FocusPrevious, Home, OpenSearch,
+    SavedKey, Screen, Scroll, SwitchMenu,
 };
 use crate::{
     brand,
@@ -35,22 +35,27 @@ impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::of(cx);
         self.show_images_of_menu(window, cx);
+        self.look_at_the_strip(window, cx);
         let content = match &self.screen {
             Screen::Closed(closed) => self.closed(closed, cx),
             Screen::Connect(connect) => self.connect_screen(connect, cx),
             Screen::Shelf => {
                 let shelf = self.shelf_screen(cx);
-                self.beside_the_menu(shelf, cx)
+                self.beside_the_menu(shelf, window, cx)
             }
             Screen::Pinned => {
                 // The color of its top goes up to the top of the window.
                 let pinned = div().flex_1().min_w_0().h_full();
                 let pinned = pinned.child(self.pinned_screen.clone());
-                div().size_full().flex().child(self.menu(cx)).child(pinned)
+                div()
+                    .size_full()
+                    .flex()
+                    .child(self.menu(window, cx))
+                    .child(pinned)
             }
             Screen::Settings => {
                 let settings = self.settings(cx);
-                self.beside_the_menu(settings, cx)
+                self.beside_the_menu(settings, window, cx)
             }
             Screen::Game(detail) => {
                 let detail = detail.clone();
@@ -64,10 +69,15 @@ impl Render for Home {
                 });
                 // Its cover goes up to the top of the window.
                 let detail = div().flex_1().min_w_0().h_full().child(detail);
-                div().size_full().flex().child(self.menu(cx)).child(detail)
+                div()
+                    .size_full()
+                    .flex()
+                    .child(self.menu(window, cx))
+                    .child(detail)
             }
         };
         let on_brand = matches!(self.screen, Screen::Pinned);
+        let button = self.button_under_the_title_bar(cx);
         let keys = match self.screen {
             _ if self.searching.is_some() => None,
             Screen::Shelf => Some("Shelf"),
@@ -75,9 +85,16 @@ impl Render for Home {
             Screen::Game(_) => Some("Game"),
             _ => None,
         };
+        let mut context = KeyContext::default();
+        if let Some(keys) = keys {
+            context.add(keys);
+        }
+        if self.has_floating_notice() {
+            context.add("Notice");
+        }
         div()
             .track_focus(&self.focus_handle)
-            .when_some(keys, |home, keys| home.key_context(keys))
+            .key_context(context)
             .on_action(cx.listener(|home, _: &FocusNext, window, cx| {
                 home.move_focus(true, window, cx);
             }))
@@ -104,7 +121,11 @@ impl Render for Home {
                 }),
             )
             .on_action(cx.listener(|home, _: &CloseGame, window, cx| home.close_game(window, cx)))
+            .on_action(cx.listener(|home, _: &CloseNotice, window, cx| {
+                home.leave_notice(window, cx);
+            }))
             .on_action(cx.listener(|home, _: &OpenSearch, window, cx| home.open_search(window, cx)))
+            .on_action(cx.listener(|home, _: &SwitchMenu, window, cx| home.switch_menu(window, cx)))
             .size_full()
             .relative()
             .bg(colors.background)
@@ -115,13 +136,18 @@ impl Render for Home {
             .line_height(relative(1.45))
             .child(content)
             .children((self.searching.as_ref()).map(|searching| searching.search.clone()))
-            .children(title_bar(&self.texts, on_brand, window, cx))
+            .children(title_bar(&self.texts, on_brand, button, window, cx))
     }
 }
 
 impl Home {
-    fn beside_the_menu(&self, content: impl IntoElement, cx: &mut Context<Self>) -> Div {
-        div().size_full().flex().child(self.menu(cx)).child(
+    fn beside_the_menu(
+        &self,
+        content: impl IntoElement,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        div().size_full().flex().child(self.menu(window, cx)).child(
             div()
                 .flex_1()
                 .min_w_0()

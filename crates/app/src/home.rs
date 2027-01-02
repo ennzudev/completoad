@@ -14,6 +14,7 @@ mod notice;
 mod pinned;
 mod search;
 mod settings;
+mod strip;
 mod sync;
 mod view;
 
@@ -35,7 +36,7 @@ use gpui::{
     prelude::*,
 };
 
-pub use menu::MENU_WIDTH;
+pub use menu::menu_width;
 pub use sync::Cut;
 pub use view::{
     Style, accessible, around, button, cup, empty_button, keep_focus, not_saved, ring,
@@ -49,6 +50,7 @@ use notice::Stopped;
 use pinned::MenuList;
 use search::Searching;
 use settings::Switch;
+use strip::Strip;
 use sync::{Ended, Syncing};
 
 use crate::{
@@ -65,7 +67,17 @@ use crate::{
 /// Where Steam gives a person their key.
 const KEY_PAGE: &str = "https://steamcommunity.com/dev/apikey";
 
-actions!(home, [FocusNext, FocusPrevious, CloseGame, OpenSearch]);
+actions!(
+    home,
+    [
+        FocusNext,
+        FocusPrevious,
+        CloseGame,
+        CloseNotice,
+        OpenSearch,
+        SwitchMenu
+    ]
+);
 
 /// Moves the list of the screen with the keyboard.
 #[derive(Clone, PartialEq, gpui::Action)]
@@ -83,6 +95,7 @@ pub fn key_bindings() -> impl IntoIterator<Item = KeyBinding> {
         KeyBinding::new("tab", FocusNext, None),
         KeyBinding::new("shift-tab", FocusPrevious, None),
         KeyBinding::new(shortcut!("k"), OpenSearch, None),
+        KeyBinding::new(shortcut!("b"), SwitchMenu, None),
         scroll("up", Move::Up),
         scroll("down", Move::Down),
         scroll("pageup", Move::PageUp),
@@ -92,6 +105,8 @@ pub fn key_bindings() -> impl IntoIterator<Item = KeyBinding> {
         KeyBinding::new("left", ChooseBeside(false), Some("Game")),
         KeyBinding::new("right", ChooseBeside(true), Some("Game")),
         KeyBinding::new("escape", CloseGame, Some("Game")),
+        // After the one of the game, so that it goes first.
+        KeyBinding::new("escape", CloseNotice, Some("Notice")),
     ]
 }
 
@@ -129,6 +144,7 @@ pub struct Home {
     /// The games that the person pinned, which everything that shows them reads from here.
     pinned: Rc<Pinned>,
     menu_list: MenuList,
+    strip: Strip,
     pinned_screen: Entity<PinnedView>,
     /// The last one that was open.
     last_games: Games,
@@ -347,6 +363,7 @@ impl Home {
             shelf,
             pinned: Rc::default(),
             menu_list: MenuList::new(cx),
+            strip: Strip::new(cx),
             pinned_screen,
             last_games: Games::Shelf,
             revealed,
@@ -403,9 +420,11 @@ impl Home {
                 pinned,
                 syncs_on_its_own,
                 uses_steam,
+                menu_is_open,
                 covers,
                 ..
             }) => {
+                menu::set_open(menu_is_open, cx);
                 self.library = Some(library);
                 self.syncs_on_its_own = Switch::new(syncs_on_its_own);
                 self.uses_steam = Switch::new(uses_steam);
@@ -469,11 +488,22 @@ impl Home {
             _ => {}
         }
         self.screen = screen;
+        self.close_notice(window, cx);
         cx.notify();
+    }
+
+    fn has_menu(&self) -> bool {
+        matches!(
+            self.screen,
+            Screen::Shelf | Screen::Pinned | Screen::Settings | Screen::Game(_)
+        )
     }
 
     /// What had the focus is not there anymore, and the keyboard does nothing until something has it.
     fn recover_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.strip_keeps_focus(window, cx) {
+            return;
+        }
         let handle = match &self.screen {
             Screen::Game(detail) => Some(detail.focus_handle(cx)),
             Screen::Pinned => (self.pinned_screen).update(cx, |pinned, _| pinned.next_focus()),
