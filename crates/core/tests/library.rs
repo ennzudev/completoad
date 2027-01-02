@@ -1694,7 +1694,8 @@ fn a_hidden_incomplete_game_stays_hidden_until_it_arrives() {
     assert_eq!(counts(&library), (2, 0));
 
     // Another window has the library.
-    folder.open().hide_incomplete(Store::Steam).unwrap();
+    let both = ["10", "20"].map(str::to_owned);
+    folder.open().hide_incomplete(Store::Steam, &both).unwrap();
     assert_eq!(counts(&library), (2, 2));
     drop(library);
     let mut library = folder.open();
@@ -1719,6 +1720,26 @@ fn a_hidden_incomplete_game_stays_hidden_until_it_arrives() {
         library.leave_incomplete(Store::Steam, id, NOW).unwrap();
     }
     assert_eq!(counts(&library), (3, 1));
+}
+
+#[test]
+fn only_the_incomplete_games_that_the_person_saw_are_hidden() {
+    let folder = Folder::new();
+    let mut library = folder.open();
+    start(&mut library, &["10", "20", "30"].map(listed));
+    for id in ["10", "20"] {
+        library.leave_incomplete(Store::Steam, id, NOW).unwrap();
+    }
+    // The second one was not there yet. The third one has not been asked about, and the library
+    // does not know the last one.
+    let seen = ["10", "30", "40"].map(str::to_owned);
+    library.hide_incomplete(Store::Steam, &seen).unwrap();
+    let state = library.sync_state(Store::Steam).unwrap();
+    assert_eq!((state.incomplete, state.hidden), (2, 1));
+
+    library.leave_incomplete(Store::Steam, "30", NOW).unwrap();
+    let state = library.sync_state(Store::Steam).unwrap();
+    assert_eq!((state.incomplete, state.hidden), (3, 1));
 }
 
 #[test]

@@ -2279,7 +2279,10 @@ fn a_game_that_was_played_does_not_wait_for_the_ones_that_always_fail() {
 #[test]
 fn the_games_that_always_fail_are_not_an_error_and_stay_hidden() {
     let (folder, steam) = with_four_bad_games(true);
-    folder.library().hide_incomplete(Store::Steam).unwrap();
+    let bad = ["10", "20", "30", "40"].map(str::to_owned);
+    (folder.library())
+        .hide_incomplete(Store::Steam, &bad)
+        .unwrap();
     let mut asked = Vec::new();
     for run in 1..=4 {
         let later = Timestamp(NOW.0 + run * 1_800);

@@ -48,13 +48,18 @@ pub struct Opened {
 pub struct Contents {
     pub shelf: Shelf,
     pub last_sync: SyncState,
+    /// The ids of the games that `last_sync` counts as incomplete.
+    pub incomplete: Vec<String>,
 }
 
 impl Contents {
     pub fn read(library: &Library) -> Result<Self, library::Error> {
+        let incomplete = library.incomplete_games()?.into_iter();
+        let of_steam = incomplete.filter(|(store, _)| *store == Store::Steam);
         Ok(Self {
             shelf: Shelf::read(library)?,
             last_sync: library.sync_state(Store::Steam)?,
+            incomplete: of_steam.map(|(_, game)| game.store_id).collect(),
         })
     }
 }

@@ -689,11 +689,16 @@ impl Library {
 
     /// The person does not want to hear again that these games are incomplete. One that arrives and
     /// is incomplete later counts as a new one.
-    pub fn hide_incomplete(&mut self, store: Store) -> Result<(), Error> {
-        self.connection.execute(
-            "UPDATE sync_queue SET hidden = 1 WHERE store = ?1 AND incomplete",
-            [store],
-        )?;
+    pub fn hide_incomplete(&mut self, store: Store, games: &[String]) -> Result<(), Error> {
+        let transaction = self.connection.transaction()?;
+        for game in games {
+            transaction.execute(
+                "UPDATE sync_queue SET hidden = 1
+                 WHERE store = ?1 AND store_id = ?2 AND incomplete",
+                (store, game),
+            )?;
+        }
+        transaction.commit()?;
         Ok(())
     }
 

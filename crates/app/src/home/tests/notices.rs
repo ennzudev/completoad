@@ -506,6 +506,32 @@ fn there_is_only_one_notice_and_the_error_goes_first(cx: &mut TestAppContext) {
     app.sees(&["2 incomplete games"]);
 }
 
+/// A sync that nobody asked for leaves the notice where it was, with the games that it counted.
+#[gpui::test]
+fn hiding_the_incomplete_games_does_not_hide_the_ones_that_come_later(cx: &mut TestAppContext) {
+    let (one, two) = ("1 incomplete game", "2 incomplete games");
+    let mut app = App::alone(cx);
+    app.sync_with(|steam| steam.answer("GetPlayerAchievements 2", 200, None, ""));
+    app.sees(&[one]);
+
+    app.steam.plays();
+    app.steam.answer("GetPlayerAchievements 1", 200, None, "");
+    app.meanwhile("GetGameAchievements 2", move |app| {
+        // The first one is already incomplete too, and the shelf says so.
+        app.sees(&[one, "Lily Pads, 2 of 2, Not updated"]);
+        app.click("notice-hide");
+        app.does_not_see(&[one, two]);
+    });
+    app.minutes_pass(30);
+    app.it_happened();
+    app.sees(&[two]);
+
+    app.click("notice-hide");
+    app.does_not_see(&[one, two]);
+    app.open_again();
+    app.does_not_see(&[one, two]);
+}
+
 /// What the system has can also not be a key.
 #[gpui::test]
 fn a_key_that_cannot_be_read_does_not_look_like_no_key(cx: &mut TestAppContext) {
