@@ -64,6 +64,8 @@ pub struct Stopped {
     /// arrive: the ones that are left are from an earlier sync, and continuing with them would not
     /// bring what has changed since then.
     pub left: u32,
+    /// Whether a check of the whole library did not get its list. Trying again has to check it.
+    pub is_check: bool,
 }
 
 /// What the menu says above its last buttons.
@@ -128,7 +130,17 @@ impl Notice {
     }
 
     /// `tries_alone` is whether the app is going to sync again without anyone asking.
-    fn stopped(Stopped { trouble, left }: Stopped, total: u32, tries_alone: bool) -> Self {
+    fn stopped(stopped: Stopped, total: u32, tries_alone: bool) -> Self {
+        let Stopped {
+            trouble,
+            left,
+            is_check,
+        } = stopped;
+        let again = if is_check {
+            Action::Check
+        } else {
+            Action::Sync
+        };
         let games_left = |detail| {
             let title = TextId::NoticeLeftTitle { left, total };
             Self::new(Icon::Pause, title, detail)
@@ -152,7 +164,7 @@ impl Notice {
                 TextId::NoticeSteamDownTitle,
                 TextId::NoticeOffline,
             )
-            .with_button(TextId::ButtonRetry, Action::Sync),
+            .with_button(TextId::ButtonRetry, again),
             Trouble::KeyRejected => {
                 Self::error(TextId::NoticeKeyRejectedTitle, TextId::NoticeKeyRejected)
                     .with_button(TextId::ButtonChangeKey, Action::ChangeKey)
@@ -175,7 +187,7 @@ impl Notice {
             )
             .with_button(TextId::ButtonContinue, Action::Continue),
             Trouble::NotSaved => Self::error(TextId::NoticeNotSavedTitle, TextId::NoticeNotSaved)
-                .with_button(TextId::ButtonRetry, Action::Sync),
+                .with_button(TextId::ButtonRetry, again),
         }
     }
 }
@@ -254,7 +266,7 @@ impl Home {
             SavedKey::Unreadable => return TextId::ProblemKeyUnreadable,
             SavedKey::Reading | SavedKey::Ready(_) => {}
         }
-        if let Some(Stopped { trouble, left }) = self.stopped {
+        if let Some(Stopped { trouble, left, .. }) = self.stopped {
             return trouble.text(left);
         }
         match (self.last_sync.left, self.last_sync.incomplete) {

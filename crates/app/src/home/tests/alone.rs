@@ -10,7 +10,7 @@ use super::*;
 pub(super) const LIST: &str = "GetOwnedGames";
 const LEFT: &str = "1 of 2 games to go";
 const REOPENED: &str = "They were left from last time.";
-const OFFLINE: &str = "No internet";
+pub(super) const OFFLINE: &str = "No internet";
 const INCOMPLETE: &str = "1 incomplete game";
 const OPEN_SEARCH: &str = if cfg!(target_os = "macos") {
     "cmd-k"

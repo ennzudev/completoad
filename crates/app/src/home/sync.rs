@@ -291,8 +291,8 @@ impl Home {
 
     pub(super) fn finish_sync(&mut self, done: Done, window: &mut Window, cx: &mut Context<Self>) {
         self.library = Some(done.library);
-        let syncing = self.syncing.take();
-        let was_cut = syncing.is_some_and(|syncing| syncing.cut.is_cut()) && done.result.is_err();
+        let syncing = self.syncing.take().unwrap_or_default();
+        let was_cut = syncing.cut.is_cut() && done.result.is_err();
         if let Some(contents) = done.contents {
             self.has(contents, cx);
         }
@@ -300,6 +300,9 @@ impl Home {
         // One that was cut did not find any problem. What it left arrives with the next one.
         self.brings_the_rest = was_cut;
         if !was_cut {
+            // What the person asks for forgets what stopped before it. One that nobody asked for
+            // does not.
+            let before = self.stopped.is_some_and(|stopped| stopped.is_check);
             self.stopped = done.result.err().map(|error| {
                 eprintln!("Could not bring the games: {error}");
                 Stopped {
@@ -309,6 +312,7 @@ impl Home {
                     } else {
                         0
                     },
+                    is_check: !done.has_list && (syncing.is_check || before),
                 }
             });
             self.ended = Some(Ended {

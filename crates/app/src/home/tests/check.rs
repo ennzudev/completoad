@@ -1,9 +1,10 @@
 //! Checking the whole library from Settings, and how long ago everything was.
 
+use completoad_core::library;
 use gpui::{Bounds, Pixels, px};
 
 use super::{
-    alone::{LIST, achievements_of, up_to_date},
+    alone::{LIST, OFFLINE, achievements_of, up_to_date},
     *,
 };
 
@@ -285,6 +286,84 @@ fn a_check_can_wait_for_the_key(cx: &mut TestAppContext) {
     app.click("menu-settings");
     app.click("check");
     assert_eq!(achievements_of(&app.steam.calls()), ["1", "2"]);
+}
+
+/// Something fails before there is a new list, and the notice has a button to try again.
+#[gpui::test]
+fn trying_again_asks_about_the_same_games(cx: &mut TestAppContext) {
+    let try_again = |app: &mut App| {
+        app.steam.list();
+        app.steam.calls();
+        app.click("notice-button");
+        assert_eq!(app.buttons()[..3], ["Search", "Shelf", "Sync"]);
+        achievements_of(&app.steam.calls()).len()
+    };
+    for (button, games) in [("check", 2), ("menu-sync", 0)] {
+        for status in [500, 429] {
+            let mut app = App::in_settings("en", cx, up_to_date);
+            app.steam.answer(LIST, status, None, "");
+            app.click(button);
+            app.sees(&["Steam is not responding"]);
+            assert_eq!(try_again(&mut app), games, "{button} {status}");
+        }
+
+        // With its list, nothing is left to ask about.
+        for (has_list, games) in [(false, games), (true, 0)] {
+            let mut app = App::in_settings("en", cx, up_to_date);
+            app.home.update(&mut app.cx, |home, _| {
+                home.syncing = Some(Syncing {
+                    is_check: button == "check",
+                    ..Syncing::default()
+                });
+            });
+            app.stop_with(library::Error::AchievementsMissing.into(), has_list);
+            app.sees(&["Could not save"]);
+            assert_eq!(try_again(&mut app), games, "{button} {has_list}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_check_that_failed_is_not_forgotten_while_the_others_fail(cx: &mut TestAppContext) {
+    let down = "Steam is not responding";
+    let fails = |app: &App| app.steam.answer(LIST, 500, None, "");
+    let try_again = |app: &mut App| {
+        app.sees(&[down]);
+        app.steam.list();
+        app.steam.calls();
+        app.click("notice-button");
+        app.does_not_see(&[down]);
+        achievements_of(&app.steam.calls()).len()
+    };
+    let mut app = App::alone(cx);
+    app.click("menu-settings");
+    fails(&app);
+    app.click("check");
+    app.minutes_pass(30);
+    app.sees(&[down]);
+    app.steam.fail(LIST, Failure::Offline);
+    app.minutes_pass(30);
+    app.sees(&[OFFLINE]);
+    assert!(!app.buttons().contains(&"Try again".to_owned()));
+    fails(&app);
+    app.minutes_pass(5);
+    assert_eq!(try_again(&mut app), 2);
+
+    // One that the person asks for later takes its place.
+    fails(&app);
+    app.click("check");
+    app.click("menu-sync");
+    assert_eq!(try_again(&mut app), 0);
+
+    // And one that works leaves nothing to try again.
+    fails(&app);
+    app.click("check");
+    app.steam.list();
+    app.minutes_pass(30);
+    app.does_not_see(&[down]);
+    fails(&app);
+    app.minutes_pass(30);
+    assert_eq!(try_again(&mut app), 0);
 }
 
 /// They are the ones of the design.
