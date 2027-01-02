@@ -185,7 +185,9 @@ impl PinnedView {
         let id = id_of(game);
         let rows = game.missing[achievements.clone()].chunks(columns);
         let rows = rows.map(|row| {
-            let heights = row.iter().map(|one| self.achievement_height(&id, one));
+            let heights = row
+                .iter()
+                .map(|one| self.achievement_height(game, &id, one));
             heights.fold(0., f32::max) + BETWEEN_ROWS
         });
         let achievements: f32 = rows.sum();
@@ -201,13 +203,13 @@ impl PinnedView {
         height + if index == 0 { BEFORE_ALL } else { 0. } + self.space_after(index)
     }
 
-    fn achievement_height(&self, game: &GameId, one: &Missing) -> f32 {
+    fn achievement_height(&self, game: &PinnedGame, id: &GameId, one: &Missing) -> f32 {
         let width = column(self.width);
         let name = lines(&one.name, 15., width - ICON - 26.) * 18.75;
         let rarity = if one.rarity.is_some() { 18.85 } else { 0. };
-        let secret = if self.is_hidden(game, one) { 20.85 } else { 0. };
-        let description = if self.is_open(game, one) {
-            lines(&self.description(one), 14., width - 8.) * 20.3 + 6.
+        let secret = if self.is_hidden(id, one) { 20.85 } else { 0. };
+        let description = if self.is_open(id, one) {
+            lines(&self.description(game, one), 14., width - 8.) * 20.3 + 6.
         } else {
             0.
         };
@@ -230,11 +232,13 @@ impl PinnedView {
     }
 
     /// What the store says about an achievement, or why there is nothing.
-    fn description(&self, one: &Missing) -> String {
+    fn description(&self, game: &PinnedGame, one: &Missing) -> String {
         let text = match &one.description {
             Description::Visible(text) => Some(text.as_str()),
             Description::Secret(secret) => secret.reveal(),
             Description::Nothing => None,
+            // A sync brings nothing about a game that is not in the store.
+            Description::Unknown if game.has_left => None,
             Description::Unknown => return self.texts.get(TextId::DetailNeedsSync),
         };
         let text = text.map(str::to_owned);
@@ -589,7 +593,7 @@ impl PinnedView {
                 }))
         };
         let description = is_open.then(|| {
-            let text = self.description(one);
+            let text = self.description(game, one);
             div()
                 .id("description")
                 .debug_selector(|| "pinned-description".to_owned())

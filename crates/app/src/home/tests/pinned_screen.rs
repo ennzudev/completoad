@@ -606,6 +606,29 @@ fn it_says_how_each_game_is(cx: &mut TestAppContext) {
     }
 }
 
+/// Nobody knows which achievements of these games are secret.
+#[gpui::test]
+fn it_only_asks_for_a_sync_that_brings_the_descriptions(cx: &mut TestAppContext) {
+    let unknown = Achievement {
+        secret: None,
+        ..pending("a")
+    };
+    let mut app = App::open(cx, Some(KEY), |library| {
+        with(vec![vec![unknown.clone()], vec![unknown]])(library);
+        // The first one is not in Steam.
+        let games = &listed(2)[1..];
+        library.start_sync(Store::Steam, ACCOUNT, games).unwrap();
+    });
+    app.click("menu-pinned");
+    let sync = "Sync to see the descriptions. Until then, we do not know which ones are secret.";
+    let nothing = "Steam does not give the description.";
+    app.click("pinned-2-a");
+    app.sees(&[sync]);
+    app.click("pinned-1-a");
+    app.sees(&["No longer in your Steam", nothing]);
+    app.does_not_see(&[sync]);
+}
+
 #[gpui::test]
 fn everything_in_the_screen_works_with_the_keyboard(cx: &mut TestAppContext) {
     let mut games: Vec<_> = (1..=15).map(|_| all_pending(2)).collect();
