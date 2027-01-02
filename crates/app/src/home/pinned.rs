@@ -144,6 +144,9 @@ impl Home {
     /// it was.
     pub(super) fn set_pinned(&mut self, pinned: Pinned, cx: &mut Context<Self>) {
         let before = mem::replace(&mut self.pinned, Rc::new(pinned));
+        let now = self.pinned.clone();
+        self.pinned_screen
+            .update(cx, |screen, cx| screen.set(now, cx));
         let games = &self.pinned.games;
         cx.notify();
         if before.games.iter().map(id_of).eq(games.iter().map(id_of)) {

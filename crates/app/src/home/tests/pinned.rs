@@ -14,7 +14,7 @@ use super::{
 
 /// Games to finish, where each one is missing as many achievements as its number. These are pinned,
 /// in this order.
-fn with_pinned(count: u32, pinned: &[u32]) -> impl FnOnce(&mut Library) {
+pub(super) fn with_pinned(count: u32, pinned: &[u32]) -> impl FnOnce(&mut Library) {
     move |library| {
         games(count)(library);
         for id in pinned {
@@ -30,9 +30,13 @@ fn to_go(id: u32) -> String {
 
 impl App {
     /// The games of the menu, as a screen reader says them. They are the ones that are drawn.
-    fn pinned_in_menu(&mut self) -> Vec<String> {
+    pub(super) fn pinned_in_menu(&mut self) -> Vec<String> {
         let buttons = self.buttons().into_iter();
-        buttons.filter(|label| label.ends_with(" to go")).collect()
+        let games = buttons.filter(|label| label.ends_with(" to go"));
+        // That is the button of the screen with all of them.
+        games
+            .filter(|label| !label.starts_with("Pinned, "))
+            .collect()
     }
 
     /// Whether all of it is between the top of the window and its end.
@@ -43,13 +47,13 @@ impl App {
     }
 
     /// Another window, or another connection, changes the library.
-    fn other_library(&self) -> Library {
+    pub(super) fn other_library(&self) -> Library {
         Library::open(&self.folder.path().join("library.db")).unwrap()
     }
 }
 
 /// A sync that has the library ends with a game.
-fn finish(app: &mut App, library: &mut Library, id: u32, all: &[Achievement]) {
+pub(super) fn finish(app: &mut App, library: &mut Library, id: u32, all: &[Achievement]) {
     let game = &listed(id)[id as usize - 1];
     library
         .finish_game(Store::Steam, game, all, Timestamp(1_700_000_000))
@@ -237,14 +241,15 @@ fn the_list_of_the_menu_scrolls_and_the_rest_stays(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_keyboard_reaches_every_pinned_game(cx: &mut TestAppContext) {
     let mut app = with_a_full_menu(cx);
-    app.press("tab tab");
-    assert_eq!(app.focused().as_deref(), Some("Shelf"));
+    app.press("tab tab tab");
+    let screen = "Pinned, 120 achievements to go";
+    assert_eq!(app.focused().as_deref(), Some(screen));
     let is_seen = |app: &mut App, id: u32| {
         assert_eq!(app.focused(), Some(to_go(id)));
         let row = app.bounds(format!("menu-game-{id}").leak());
         let notice = app.bounds("notice-button");
-        let shelf = app.bounds("menu-shelf");
-        assert!(row.top() > shelf.bottom(), "{id}: {row:?}");
+        let pinned = app.bounds("menu-pinned");
+        assert!(row.top() > pinned.bottom(), "{id}: {row:?}");
         assert!(row.bottom() < notice.top(), "{id}: {row:?}");
     };
     for id in 1..=15 {
@@ -258,7 +263,7 @@ fn the_keyboard_reaches_every_pinned_game(cx: &mut TestAppContext) {
         is_seen(&mut app, id);
     }
     app.press("shift-tab");
-    assert_eq!(app.focused().as_deref(), Some("Shelf"));
+    assert_eq!(app.focused().as_deref(), Some(screen));
 
     // The ones that nobody sees are not the next ones.
     app.home.update(&mut app.cx, |home, cx| {

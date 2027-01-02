@@ -29,7 +29,8 @@ pub struct Connect {
 /// Where the person was before.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Back {
-    Shelf,
+    /// The last screen with games.
+    Games,
     Settings,
 }
 
@@ -82,7 +83,7 @@ impl Home {
         let back = match &self.screen {
             Screen::Connect(connect) => connect.back,
             Screen::Settings => Back::Settings,
-            Screen::Shelf | Screen::Closed(_) | Screen::Game(_) => Back::Shelf,
+            Screen::Shelf | Screen::Pinned | Screen::Closed(_) | Screen::Game(_) => Back::Games,
         };
         self.key_field
             .update(cx, |field, cx| field.set_text("", cx));

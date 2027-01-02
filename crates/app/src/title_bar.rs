@@ -2,8 +2,8 @@
 
 use completoad_core::i18n::{TextId, Texts};
 use gpui::{
-    AccessibleAction, AnyElement, App, Decorations, Pixels, Role, Window, WindowControlArea, div,
-    prelude::*, px,
+    AccessibleAction, AnyElement, App, Decorations, Pixels, Rgba, Role, Window, WindowControlArea,
+    div, prelude::*, px,
 };
 
 use crate::{
@@ -13,8 +13,9 @@ use crate::{
 
 pub const HEIGHT: Pixels = px(36.);
 
-/// Goes on top of the rest of the window, so nothing that can be clicked goes under it.
-pub fn title_bar(texts: &Texts, window: &Window, cx: &App) -> Option<AnyElement> {
+/// Goes on top of the rest of the window, so nothing that can be clicked goes under it. `on_brand`
+/// says whether the top of the screen has the color of the brand.
+pub fn title_bar(texts: &Texts, on_brand: bool, window: &Window, cx: &App) -> Option<AnyElement> {
     let drawn_by_the_system =
         cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Server);
     if drawn_by_the_system {
@@ -59,13 +60,25 @@ pub fn title_bar(texts: &Texts, window: &Window, cx: &App) -> Option<AnyElement>
         (WindowControlArea::Max, zoom, zoom_icon),
         (WindowControlArea::Close, TextId::ButtonClose, Icon::Close),
     ];
-    let controls = controls.map(|(area, label, icon)| control(area, texts.get(label), icon, cx));
+    let colors = Colors::of(cx);
+    let (color, hover) = if on_brand {
+        (colors.on_brand, colors.brand_hover)
+    } else {
+        (colors.text, colors.line)
+    };
+    let controls =
+        controls.map(|(area, label, icon)| control(area, texts.get(label), icon, color, hover));
     Some(area.children(controls).into_any_element())
 }
 
 /// A button of the window. The keyboard has its own shortcuts for them in every system.
-fn control(area: WindowControlArea, label: String, icon: Icon, cx: &App) -> impl IntoElement {
-    let colors = Colors::of(cx);
+fn control(
+    area: WindowControlArea,
+    label: String,
+    icon: Icon,
+    color: Rgba,
+    hover: Rgba,
+) -> impl IntoElement {
     let id = match area {
         WindowControlArea::Min => "window-minimize",
         WindowControlArea::Max => "window-zoom",
@@ -90,8 +103,8 @@ fn control(area: WindowControlArea, label: String, icon: Icon, cx: &App) -> impl
         .when(!cfg!(windows), |button| {
             button.on_click(move |_, window, _| run(window))
         })
-        .hover(|button| button.bg(colors.line))
-        .child(brand::window_icon(icon).text_color(colors.text))
+        .hover(move |button| button.bg(hover))
+        .child(brand::window_icon(icon).text_color(color))
 }
 
 #[cfg(target_os = "macos")]

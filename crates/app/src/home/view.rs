@@ -42,6 +42,12 @@ impl Render for Home {
                 let shelf = self.shelf_screen(cx);
                 self.beside_the_menu(shelf, cx)
             }
+            Screen::Pinned => {
+                // The color of its top goes up to the top of the window.
+                let pinned = div().flex_1().min_w_0().h_full();
+                let pinned = pinned.child(self.pinned_screen.clone());
+                div().size_full().flex().child(self.menu(cx)).child(pinned)
+            }
             Screen::Settings => {
                 let settings = self.settings(cx);
                 self.beside_the_menu(settings, cx)
@@ -50,18 +56,22 @@ impl Render for Home {
                 let detail = detail.clone();
                 let (can_sync, keeps_focus) = (self.can_run(Action::Sync), self.keeps_focus());
                 let is_pinned = self.is_pinned(&detail.read(cx).id());
+                let goes_back_to = self.last_games.name();
                 detail.update(cx, |detail, _| {
                     detail.allow_sync(can_sync, keeps_focus);
                     detail.set_pinned(is_pinned);
+                    detail.goes_back_to(goes_back_to);
                 });
                 // Its cover goes up to the top of the window.
                 let detail = div().flex_1().min_w_0().h_full().child(detail);
                 div().size_full().flex().child(self.menu(cx)).child(detail)
             }
         };
+        let on_brand = matches!(self.screen, Screen::Pinned);
         let keys = match self.screen {
             _ if self.searching.is_some() => None,
             Screen::Shelf => Some("Shelf"),
+            Screen::Pinned => Some("Pinned"),
             Screen::Game(_) => Some("Game"),
             _ => None,
         };
@@ -79,6 +89,9 @@ impl Render for Home {
                 cx.listener(|home, Scroll(to): &Scroll, window, cx| match &home.screen {
                     Screen::Game(detail) => {
                         detail.update(cx, |detail, cx| detail.scroll(*to, window, cx));
+                    }
+                    Screen::Pinned => {
+                        (home.pinned_screen).update(cx, |pinned, cx| pinned.scroll(*to, cx));
                     }
                     _ => home.shelf.update(cx, |shelf, cx| shelf.scroll(*to, cx)),
                 }),
@@ -102,7 +115,7 @@ impl Render for Home {
             .line_height(relative(1.45))
             .child(content)
             .children((self.searching.as_ref()).map(|searching| searching.search.clone()))
-            .children(title_bar(&self.texts, window, cx))
+            .children(title_bar(&self.texts, on_brand, window, cx))
     }
 }
 
@@ -138,6 +151,11 @@ impl Home {
 
     fn how_to_start(&self, cx: &mut Context<Self>) -> Div {
         let colors = Colors::of(cx);
+        let toad = if colors.dark {
+            brand::Toad::Dark
+        } else {
+            brand::Toad::Light
+        };
         let title = self
             .title(TextId::EmptyConnectTitle)
             .font_family(brand::TITLE_FONT)
@@ -150,7 +168,7 @@ impl Home {
             .flex()
             .items_center()
             .gap(px(44.))
-            .child(brand::toad(colors.dark))
+            .child(brand::toad(toad, 190.))
             .child(
                 div()
                     .flex_1()

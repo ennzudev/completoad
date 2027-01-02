@@ -21,7 +21,7 @@ use std::{
 use completoad_core::{
     covers::{Kind, Picture},
     detail::{Description, Detail},
-    i18n::Texts,
+    i18n::{TextId, Texts},
     library::Store,
     moment::TimeZone,
     shelf::{Note, ShelfGame},
@@ -87,6 +87,8 @@ pub struct DetailView {
     /// The same, once it is among the ones that are missing.
     marked: Option<String>,
     pin: Pin,
+    /// The screen where the way back goes.
+    goes_back_to: TextId,
     /// Whether a sync can start now.
     can_sync: bool,
     /// Whether those buttons keep the focus when they stop working.
@@ -217,6 +219,7 @@ impl DetailView {
             found: None,
             marked: None,
             pin: Pin::default(),
+            goes_back_to: TextId::MenuShelf,
             can_sync: false,
             keeps_focus: false,
             rows: Vec::new(),
@@ -245,6 +248,11 @@ impl DetailView {
     pub fn allow_sync(&mut self, can_sync: bool, keeps_focus: bool) {
         self.can_sync = can_sync;
         self.keeps_focus = keeps_focus;
+    }
+
+    /// Says which screen the way back goes to.
+    pub fn goes_back_to(&mut self, screen: TextId) {
+        self.goes_back_to = screen;
     }
 
     /// Says whether the game is among the pinned ones.

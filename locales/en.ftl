@@ -40,6 +40,13 @@ menu-syncing = Syncing
 menu-connect-store = Connect a store
 # How far a sync of the whole library is, next to menu-syncing.
 menu-check-progress = { $done } of { $total }
+# The button of the screen with what is missing in the pinned games.
+menu-pinned = Pinned
+# The same one, as a screen reader says it. $count is how many achievements are missing in all of them.
+menu-pinned-left = { $count ->
+    [one] Pinned, { $count } achievement to go
+   *[other] Pinned, { $count } achievements to go
+}
 # Goes before the list of the games that the person pinned.
 menu-pinned-games = Pinned games
 # One of them, as a screen reader says it. $count is how many achievements are missing.
@@ -49,6 +56,40 @@ menu-pinned-game = { $count ->
 }
 # Takes the place of the list.
 menu-pinned-empty = None yet.
+
+## The screen of the pinned games.
+
+# Goes after a very large number, which is $missing: how many achievements are missing in all the
+# games. $games is how many games there are.
+pinned-title = { $missing ->
+    [one] achievement
+   *[other] achievements
+} to finish { $games ->
+    [one] { $games } game
+   *[other] { $games } games
+}
+# The same, after a 0.
+pinned-title-empty = pinned games
+# How many achievements are missing in a game, next to its name.
+pinned-missing = { $count ->
+    [one] { $count } to go
+   *[other] { $count } to go
+}
+# The same, if they came out after the person completed the game.
+pinned-missing-new = { $count ->
+    [one] { $count } to go, new
+   *[other] { $count } to go, new
+}
+# The cover of a game, as a screen reader says it.
+pinned-open = Open { $name }
+# Only a few achievements of each game are shown. These two buttons show all of them, or only a few
+# again.
+pinned-show-all = Show all { $count }
+pinned-show-less = Show less
+# Shown while there is no pinned game.
+pinned-empty-title = Choose what you want to complete
+pinned-empty = Open a game from the Shelf and pin it. Here you will see only the achievements that you are missing in those games.
+pinned-empty-button = Go to the Shelf
 
 ## Search, which opens above any screen that has the menu.
 

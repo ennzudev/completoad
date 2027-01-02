@@ -53,9 +53,10 @@ use sync::{Ended, Syncing};
 
 use crate::{
     colors::Colors,
-    covers::CoverImages,
+    covers::{CoverImages, Place},
     data::{Contents, Opened, Problem},
     detail::{DetailView, Revealed},
+    pinned::{Asked, PinnedView},
     rows::{self, Move},
     shelf::{self, ShelfView},
     text_field::{self, TextField, shortcut},
@@ -77,7 +78,7 @@ pub struct Scroll(pub Move);
 pub struct ChooseBeside(pub bool);
 
 pub fn key_bindings() -> impl IntoIterator<Item = KeyBinding> {
-    let scroll = |key, to| KeyBinding::new(key, Scroll(to), Some("Shelf || Game"));
+    let scroll = |key, to| KeyBinding::new(key, Scroll(to), Some("Shelf || Pinned || Game"));
     [
         KeyBinding::new("tab", FocusNext, None),
         KeyBinding::new("shift-tab", FocusPrevious, None),
@@ -128,6 +129,9 @@ pub struct Home {
     /// The games that the person pinned, which everything that shows them reads from here.
     pinned: Rc<Pinned>,
     menu_list: MenuList,
+    pinned_screen: Entity<PinnedView>,
+    /// The last one that was open.
+    last_games: Games,
     /// The secrets that the person asked to see, for when they open the same game again.
     revealed: Revealed,
     key: SavedKey,
@@ -169,9 +173,33 @@ enum Screen {
     /// The library did not open.
     Closed(Closed),
     Shelf,
+    Pinned,
     Settings,
     Connect(Connect),
     Game(Entity<DetailView>),
+}
+
+/// A screen with games, where someone goes back from one of them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Games {
+    Shelf,
+    Pinned,
+}
+
+impl Games {
+    fn screen(self) -> Screen {
+        match self {
+            Self::Shelf => Screen::Shelf,
+            Self::Pinned => Screen::Pinned,
+        }
+    }
+
+    fn name(self) -> TextId {
+        match self {
+            Self::Shelf => TextId::MenuShelf,
+            Self::Pinned => TextId::MenuPinned,
+        }
+    }
 }
 
 /// What each button does.
@@ -179,6 +207,7 @@ enum Screen {
 enum Action {
     Search,
     ShowShelf,
+    ShowPinned,
     ShowSettings,
     /// Opens the screen that connects Steam, from the shelf.
     ConnectSteam,
@@ -224,6 +253,7 @@ impl Action {
         match self {
             Self::Search => ("menu-search", TextId::SearchField),
             Self::ShowShelf => ("menu-shelf", TextId::MenuShelf),
+            Self::ShowPinned => ("menu-pinned", TextId::MenuPinned),
             Self::ShowSettings => ("menu-settings", TextId::MenuSettings),
             Self::ConnectSteam => ("connect-steam", TextId::ButtonConnectSteam),
             Self::OpenConnect => ("open-connect", TextId::ButtonConnect),
@@ -301,11 +331,25 @@ impl Home {
             home.open_game(game.clone(), None, window, cx);
         })
         .detach();
+        let revealed = Revealed::default();
+        let pinned_screen =
+            cx.new(|cx| PinnedView::new(texts.clone(), images.clone(), revealed.clone(), cx));
+        cx.subscribe_in(
+            &pinned_screen,
+            window,
+            |home, _, asked, window, cx| match asked {
+                Asked::Open(game) => home.open_game(game.clone(), None, window, cx),
+                Asked::ShowShelf => home.show(Screen::Shelf, window, cx),
+            },
+        )
+        .detach();
         let mut home = Self {
             shelf,
             pinned: Rc::default(),
             menu_list: MenuList::new(cx),
-            revealed: Revealed::default(),
+            pinned_screen,
+            last_games: Games::Shelf,
+            revealed,
             images,
             texts,
             folder,
@@ -413,7 +457,16 @@ impl Home {
     /// Changes the screen from the menu, whose buttons keep the focus.
     fn go_to(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.screen, Screen::Game(_)) {
-            self.forget_images_of_game(window, cx);
+            self.forget_images_of(Place::Detail, window, cx);
+        }
+        // Someone who comes back from a game finds them there.
+        if !matches!(screen, Screen::Pinned | Screen::Game(_)) {
+            self.forget_images_of(Place::Pinned, window, cx);
+        }
+        match screen {
+            Screen::Shelf => self.last_games = Games::Shelf,
+            Screen::Pinned => self.last_games = Games::Pinned,
+            _ => {}
         }
         self.screen = screen;
         cx.notify();
@@ -422,9 +475,11 @@ impl Home {
     /// What had the focus is not there anymore, and the keyboard does nothing until something has it.
     fn recover_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let handle = match &self.screen {
-            Screen::Game(detail) => detail.focus_handle(cx),
-            _ => self.focus_handle.clone(),
+            Screen::Game(detail) => Some(detail.focus_handle(cx)),
+            Screen::Pinned => (self.pinned_screen).update(cx, |pinned, _| pinned.next_focus()),
+            _ => None,
         };
+        let handle = handle.unwrap_or_else(|| self.focus_handle.clone());
         self.focus(handle, window, cx);
     }
 
@@ -488,6 +543,9 @@ impl Home {
             Screen::Shelf => self
                 .shelf
                 .update(cx, |shelf, cx| shelf.move_focus(forward, window, cx)),
+            Screen::Pinned => {
+                (self.pinned_screen).update(cx, |pinned, cx| pinned.move_focus(forward, window, cx))
+            }
             Screen::Game(detail) => {
                 detail.update(cx, |detail, cx| detail.move_focus(forward, window, cx));
             }
@@ -501,7 +559,7 @@ impl Home {
         match self.screen {
             Screen::Connect(_) => self.connect(window, cx),
             Screen::Settings => self.change_key(window, cx),
-            Screen::Shelf | Screen::Closed(_) | Screen::Game(_) => {}
+            Screen::Shelf | Screen::Pinned | Screen::Closed(_) | Screen::Game(_) => {}
         }
     }
 
@@ -509,6 +567,7 @@ impl Home {
         match action {
             Action::Search => self.open_search(window, cx),
             Action::ShowShelf => self.go_to(Screen::Shelf, window, cx),
+            Action::ShowPinned => self.go_to(Screen::Pinned, window, cx),
             Action::ShowSettings => self.go_to(Screen::Settings, window, cx),
             Action::ConnectSteam | Action::OpenConnect | Action::ClearKey => {
                 self.open_connect(None, window, cx);
@@ -522,7 +581,7 @@ impl Home {
             Action::Cancel => {
                 let screen = match &self.screen {
                     Screen::Connect(connect) if connect.back == Back::Settings => Screen::Settings,
-                    _ => Screen::Shelf,
+                    _ => self.last_games.screen(),
                 };
                 self.show(screen, window, cx);
             }

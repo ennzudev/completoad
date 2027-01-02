@@ -518,47 +518,22 @@ impl ShelfView {
         let has_keyboard = window.last_input_was_keyboard()
             && handle.is_some_and(|handle| handle.is_focused(window));
         let shown = cover_of(game).map_or(Shown::Nothing, |cover| images.get(&cover));
-        let face = |gray: bool| {
-            let face = div().absolute().inset_0().rounded(px(6.));
-            match shown.clone() {
-                Shown::Image(image) => face.child(
-                    img(image)
-                        .size_full()
-                        .rounded(px(6.))
-                        .object_fit(ObjectFit::Cover)
-                        .grayscale(gray),
-                ),
-                Shown::NotYet => face.bg(colors.panel),
-                Shown::Nothing => face.child(no_cover(&game.name, &game.store_id, width, gray)),
-            }
+        let color = if has_keyboard {
+            colors.text
+        } else {
+            gpui::rgba(0)
         };
-        let left = game.note == Some(Note::LeftLibrary);
-        let outline = div()
-            .absolute()
-            .inset(px(-6.))
-            .rounded(px(12.))
-            .border_3()
-            .border_color(if has_keyboard {
-                colors.text
-            } else {
-                gpui::rgba(0)
-            })
-            .group_hover(group.clone(), |outline| outline.border_color(colors.brand));
-        div()
+        let cover = BigCover {
+            shown,
+            name: &game.name,
+            store_id: &game.store_id,
+            has_left: game.note == Some(Note::LeftLibrary),
+            width,
+        };
+        cover
+            .draw(group.clone(), colors)
             .debug_selector(|| format!("cover-{group}"))
-            .relative()
-            .w(px(width))
-            .h(px(width * 1.5))
-            // The cursor gives its colors back to a game that left.
-            .when(left, |cover| {
-                let dim = face(true).opacity(0.42);
-                let bright = face(false).invisible();
-                cover
-                    .child(dim.group_hover(group.clone(), |dim| dim.invisible()))
-                    .child(bright.group_hover(group, |bright| bright.visible()))
-            })
-            .when(!left, |cover| cover.child(face(false)))
-            .child(outline)
+            .child(outline(3., group, color, colors))
     }
 
     /// A game, which is a single thing for a screen reader.
@@ -642,6 +617,67 @@ pub fn cover_of(game: &ShelfGame) -> Option<Picture> {
         store_id: game.store_id.clone(),
         path: game.cover.clone()?,
     })
+}
+
+/// A cover that can be clicked. What changes with the cursor does it for the whole `group`.
+pub struct BigCover<'a> {
+    pub shown: Shown,
+    pub name: &'a str,
+    pub store_id: &'a str,
+    /// Whether the store no longer lists the game.
+    pub has_left: bool,
+    pub width: f32,
+}
+
+impl BigCover<'_> {
+    pub fn draw(self, group: SharedString, colors: &Colors) -> Div {
+        let Self {
+            shown,
+            name,
+            store_id,
+            has_left,
+            width,
+        } = self;
+        let face = |gray: bool| {
+            let face = div().absolute().inset_0().rounded(px(6.));
+            match shown.clone() {
+                Shown::Image(image) => face.child(
+                    img(image)
+                        .size_full()
+                        .rounded(px(6.))
+                        .object_fit(ObjectFit::Cover)
+                        .grayscale(gray),
+                ),
+                Shown::NotYet => face.bg(colors.panel),
+                Shown::Nothing => face.child(no_cover(name, store_id, width, gray)),
+            }
+        };
+        div()
+            .relative()
+            .w(px(width))
+            .h(px(width * 1.5))
+            // The cursor gives its colors back to a game that left.
+            .when(has_left, |cover| {
+                let dim = face(true).opacity(0.42);
+                let bright = face(false).invisible();
+                cover
+                    .child(dim.group_hover(group.clone(), |dim| dim.invisible()))
+                    .child(bright.group_hover(group, |bright| bright.visible()))
+            })
+            .when(!has_left, |cover| cover.child(face(false)))
+    }
+}
+
+/// What goes around a cover, at some distance. It has the color of the brand with the cursor.
+pub fn outline(distance: f32, group: SharedString, color: Rgba, colors: &Colors) -> Div {
+    const WIDTH: f32 = 3.;
+    div()
+        .absolute()
+        .inset(px(-distance - WIDTH))
+        .rounded(px(6. + distance + WIDTH))
+        .border_3()
+        .border_color(color)
+        .group_hover(group, |outline| outline.border_color(colors.brand))
 }
 
 /// A thin bar with a part that is already done, from 0 to 1.

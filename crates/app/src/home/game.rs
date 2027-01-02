@@ -1,4 +1,4 @@
-//! The screen of a game, and the way back to the shelf.
+//! The screen of a game, and the way back from it.
 
 use completoad_core::{
     library::Store,
@@ -7,7 +7,7 @@ use completoad_core::{
 };
 use gpui::{Context, Focusable, Window, prelude::*};
 
-use super::{Action, Home, Screen};
+use super::{Action, Games, Home, Screen};
 use crate::{
     covers::Place,
     detail::{Asked, DetailView},
@@ -39,7 +39,7 @@ impl Home {
             |home, detail, asked, window, cx| match asked {
                 Asked::Back => home.close_game(window, cx),
                 // What has the focus in the menu keeps it.
-                Asked::Leave => home.go_to(Screen::Shelf, window, cx),
+                Asked::Leave => home.go_to(home.last_games.screen(), window, cx),
                 Asked::Pin => home.pin(detail, cx),
                 Asked::Unpin => home.unpin(detail, cx),
                 Asked::Sync => home.run(Action::Sync, window, cx),
@@ -51,21 +51,32 @@ impl Home {
         self.go_to(Screen::Game(detail), window, cx);
     }
 
-    /// Goes back to the shelf, where the game has the focus.
+    /// Goes back to the last screen with games, where this one has the focus if it is there.
     pub(super) fn close_game(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Screen::Game(detail) = &self.screen else {
             return;
         };
         let (store, store_id) = detail.read(cx).id();
-        self.show(Screen::Shelf, window, cx);
-        self.shelf
-            .update(cx, |shelf, cx| shelf.focus(store, &store_id, window, cx));
+        self.show(self.last_games.screen(), window, cx);
+        match self.last_games {
+            Games::Shelf => self
+                .shelf
+                .update(cx, |shelf, cx| shelf.focus(store, &store_id, window, cx)),
+            Games::Pinned => self
+                .pinned_screen
+                .update(cx, |pinned, cx| pinned.focus((store, store_id), window, cx)),
+        }
     }
 
-    pub(super) fn forget_images_of_game(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.images.update(cx, |images, cx| {
-            images.show(Place::Detail, Vec::new(), window, cx)
-        });
+    /// Lets go of the images of a screen that is not seen anymore.
+    pub(super) fn forget_images_of(
+        &self,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.images
+            .update(cx, |images, cx| images.show(place, Vec::new(), window, cx));
     }
 
     /// The library has something new about the game that is open.

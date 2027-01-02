@@ -21,7 +21,7 @@ impl Home {
     pub(super) fn can_search(&self, cx: &App) -> bool {
         let has_menu = matches!(
             self.screen,
-            Screen::Shelf | Screen::Settings | Screen::Game(_)
+            Screen::Shelf | Screen::Pinned | Screen::Settings | Screen::Game(_)
         );
         has_menu && !self.shelf.read(cx).is_empty()
     }

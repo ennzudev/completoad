@@ -6,6 +6,7 @@ mod check;
 mod game;
 mod notices;
 mod pinned;
+mod pinned_screen;
 mod search;
 mod settings;
 mod syncing;
@@ -553,7 +554,13 @@ fn without_a_key_it_asks_for_one(cx: &mut TestAppContext) {
     app.sees(&[START, bring]);
     assert_eq!(
         app.buttons(),
-        ["Shelf", "Connect a store", "Settings", "Connect Steam"]
+        [
+            "Shelf",
+            "Pinned",
+            "Connect a store",
+            "Settings",
+            "Connect Steam"
+        ]
     );
 
     app.click("connect-steam");
@@ -599,7 +606,10 @@ fn connecting_saves_the_key_and_brings_the_games(cx: &mut TestAppContext) {
     app.click("connect");
 
     app.sees(&BOTH_GAMES);
-    assert_eq!(app.buttons(), ["Search", "Shelf", "Sync", "Settings"]);
+    assert_eq!(
+        app.buttons(),
+        ["Search", "Shelf", "Pinned", "Sync", "Settings"]
+    );
     app.does_not_see(&["Error", CONNECT]);
     let saved = Some((ACCOUNT.to_owned(), KEY.to_owned()));
     assert_eq!(app.saved_key(), saved);
@@ -666,9 +676,9 @@ fn everything_works_with_the_keyboard(cx: &mut TestAppContext) {
     app.cx.simulate_keystrokes("enter");
     app.sees(&BOTH_GAMES);
 
-    // Search, Shelf, Sync.
+    // Search, Shelf, Pinned, Sync.
     app.steam.calls();
-    app.cx.simulate_keystrokes("tab tab tab enter");
+    app.cx.simulate_keystrokes("tab tab tab tab enter");
     app.sees(&BOTH_GAMES);
     assert_eq!(app.steam.calls()[0], "GetOwnedGames");
 }
@@ -699,7 +709,7 @@ fn while_it_checks_the_key_nothing_can_be_changed(cx: &mut TestAppContext) {
     app.home.update_in(&mut app.cx, |home, window, cx| {
         let checking = Connect {
             checking: true,
-            ..Connect::new(Back::Shelf)
+            ..Connect::new(Back::Games)
         };
         home.show(Screen::Connect(checking), window, cx);
     });

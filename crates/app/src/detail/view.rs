@@ -325,7 +325,7 @@ impl DetailView {
     }
 
     fn back(&self, colors: &Colors, cx: &Context<Self>) -> Stateful<Div> {
-        let label = self.texts.get(TextId::MenuShelf);
+        let label = self.texts.get(self.goes_back_to.clone());
         div()
             .id("back")
             .debug_selector(|| "back".to_owned())

@@ -111,7 +111,7 @@ impl App {
     }
 
     /// Opens the search and writes in it.
-    fn look_for(&mut self, text: &str) {
+    pub(super) fn look_for(&mut self, text: &str) {
         self.press(OPEN);
         self.type_in(text);
     }

@@ -43,7 +43,8 @@ fn while_it_works_it_says_how_far_it_is(cx: &mut TestAppContext) {
     app.sees(&BOTH_GAMES);
     app.does_not_see(&["Sync", "Cancel"]);
     app.click("menu-sync");
-    app.cx.simulate_keystrokes("tab tab tab enter");
+    // Search, Shelf, Pinned, Settings.
+    app.cx.simulate_keystrokes("tab tab tab tab enter");
     app.sees(&["Stores", "Bringing in your games"]);
     for button in ["sync", "change-key"] {
         app.click(button);
@@ -144,7 +145,10 @@ fn it_opens_with_what_it_already_has(cx: &mut TestAppContext) {
     });
     app.sees(&["No achievements 1,002", "Game 0000"]);
     app.does_not_see(&["There are no games here yet.", "Error"]);
-    assert_eq!(app.buttons(), ["Search", "Shelf", "Sync", "Settings"]);
+    assert_eq!(
+        app.buttons(),
+        ["Search", "Shelf", "Pinned", "Sync", "Settings"]
+    );
     assert!(app.steam.calls().is_empty(), "it does not start on its own");
 }
 
@@ -153,7 +157,7 @@ fn without_games_it_says_so(cx: &mut TestAppContext) {
     let mut app = App::open(cx, Some(KEY), |_| {});
     app.sees(&["There are no games here yet."]);
     app.does_not_see(&[START]);
-    assert_eq!(app.buttons(), ["Shelf", "Sync", "Settings"]);
+    assert_eq!(app.buttons(), ["Shelf", "Pinned", "Sync", "Settings"]);
 }
 
 #[gpui::test]
@@ -164,12 +168,18 @@ fn it_continues_with_the_games_that_are_left(cx: &mut TestAppContext) {
             .unwrap();
     });
     app.sees(&["2 of 2 games to go", "They were left from last time."]);
-    assert_eq!(app.buttons(), ["Shelf", "Continue", "Sync", "Settings"]);
+    assert_eq!(
+        app.buttons(),
+        ["Shelf", "Pinned", "Continue", "Sync", "Settings"]
+    );
     assert!(app.steam.calls().is_empty(), "it does not start on its own");
 
     app.click("notice-button");
     app.sees(&["Game 2, 1 of 2", "Game 1, 2 of 2"]);
-    assert_eq!(app.buttons(), ["Search", "Shelf", "Sync", "Settings"]);
+    assert_eq!(
+        app.buttons(),
+        ["Search", "Shelf", "Pinned", "Sync", "Settings"]
+    );
     let calls = app.steam.calls();
     assert!(!calls.contains(&"GetOwnedGames".to_owned()), "{calls:?}");
 }
@@ -237,7 +247,7 @@ fn an_error_halfway_leaves_the_rest_for_later(cx: &mut TestAppContext) {
         app.sees(&BOTH_GAMES);
         assert_eq!(
             app.buttons(),
-            ["Search", "Shelf", "Continue", "Sync", "Settings"]
+            ["Search", "Shelf", "Pinned", "Continue", "Sync", "Settings"]
         );
 
         app.steam.calls();
@@ -319,7 +329,10 @@ fn an_error_before_the_new_list_does_not_offer_the_old_one(cx: &mut TestAppConte
                 "it asks for the list"
             );
             app.sees(&BOTH_GAMES);
-            assert_eq!(app.buttons(), ["Search", "Shelf", "Sync", "Settings"]);
+            assert_eq!(
+                app.buttons(),
+                ["Search", "Shelf", "Pinned", "Sync", "Settings"]
+            );
         }
     }
 }

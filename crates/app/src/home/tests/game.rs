@@ -252,6 +252,7 @@ fn the_keyboard_goes_from_the_menu_to_the_game_and_back(cx: &mut TestAppContext)
     let shelf = [
         "Search",
         "Shelf",
+        "Pinned",
         "Sync",
         "Settings",
         "Game 1, 0 of 1",
@@ -259,15 +260,15 @@ fn the_keyboard_goes_from_the_menu_to_the_game_and_back(cx: &mut TestAppContext)
         "Game 3, 0 of 3",
         "Search",
     ];
-    assert_eq!(around(&mut app, "tab", 8), shelf);
+    assert_eq!(around(&mut app, "tab", 9), shelf);
     let back: Vec<_> = shelf.into_iter().rev().skip(1).collect();
-    assert_eq!(around(&mut app, "shift-tab", 7), back);
+    assert_eq!(around(&mut app, "shift-tab", 8), back);
 
     app.click("cover-steam-2");
     let secret = |id| format!("Secret, reveal the description of Name {id}");
-    let menu = ["Search", "Shelf", "Sync"].map(str::to_owned);
+    let menu = ["Search", "Shelf", "Pinned", "Sync"].map(str::to_owned);
     let game = [&["Pin".to_owned(), secret(0), secret(1)][..], &menu].concat();
-    assert_eq!(around(&mut app, "tab", 6), game);
+    assert_eq!(around(&mut app, "tab", 7), game);
 }
 
 #[gpui::test]
@@ -638,6 +639,8 @@ fn the_focus_is_not_lost_in_the_shelf(cx: &mut TestAppContext) {
         assert_eq!(app.focused().as_deref(), Some("Search"));
         app.press("tab");
         assert_eq!(app.focused().as_deref(), Some("Shelf"));
+        app.press("tab");
+        assert_eq!(app.focused().as_deref(), Some("Pinned"));
         app.press("tab");
         assert_eq!(app.focused().as_deref(), Some("Try again"));
     };

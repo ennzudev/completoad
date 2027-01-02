@@ -41,6 +41,7 @@ pub enum Place {
     Shelf,
     Detail,
     Search,
+    Pinned,
     Menu,
 }
 
@@ -51,7 +52,7 @@ pub struct CoverImages {
     /// `None` until the library opens.
     folder: Option<Arc<Covers>>,
     /// What each place asked for.
-    asked: [Vec<Wanted>; 4],
+    asked: [Vec<Wanted>; 5],
     /// All of it, with each image only once. The ones that matter the most go first.
     wanted: Vec<Wanted>,
     ready: HashMap<Picture, Ready>,
@@ -236,11 +237,13 @@ impl CoverImages {
 }
 
 /// What all the places need. The ones that go in front of the others when they need something are
-/// first, and the small ones of the menu are last. An image that several need is only once, in its largest size.
-fn all_of([shelf, detail, search, menu]: &[Vec<Wanted>; 4]) -> Vec<Wanted> {
+/// first, and the small ones of the menu are last. An image that several need is only once, in its
+/// largest size.
+fn all_of([shelf, detail, search, pinned, menu]: &[Vec<Wanted>; 5]) -> Vec<Wanted> {
     let mut all: Vec<Wanted> = Vec::new();
     let mut places: HashMap<&Picture, usize> = HashMap::new();
-    for wanted in search.iter().chain(detail).chain(shelf).chain(menu) {
+    let all_places = [search, detail, pinned, shelf, menu];
+    for wanted in all_places.into_iter().flatten() {
         match places.get(&wanted.picture) {
             Some(place) => all[*place].size = all[*place].size.max(&wanted.size),
             None => {

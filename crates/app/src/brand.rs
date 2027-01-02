@@ -56,21 +56,32 @@ pub fn logo(on_dark: bool) -> Img {
         .w(px(HEIGHT * 3558.921 / 744.))
 }
 
-/// The toad of the logo, in the color of what is already done.
-pub fn toad(on_dark: bool) -> Img {
-    static ON_LIGHT: LazyLock<Arc<Image>> = LazyLock::new(|| {
-        let toad = include_str!("../assets/completoad-symbol-light.svg");
-        drawing(&toad.replace("#12301f", "#1f7a3d"))
-    });
+/// What is behind the toad of the logo.
+#[derive(Clone, Copy)]
+pub enum Toad {
+    /// A light background, where it has the color of what is already done.
+    Light,
+    Dark,
+    Brand,
+}
+
+pub fn toad(toad: Toad, width: f32) -> Img {
+    const ON_BRAND_SOURCE: &str = include_str!("../assets/completoad-symbol-light.svg");
+    static ON_LIGHT: LazyLock<Arc<Image>> =
+        LazyLock::new(|| drawing(&ON_BRAND_SOURCE.replace("#12301f", "#1f7a3d")));
+    static ON_BRAND: LazyLock<Arc<Image>> = LazyLock::new(|| drawing(ON_BRAND_SOURCE));
     static ON_DARK: LazyLock<Arc<Image>> =
         LazyLock::new(|| drawing(include_str!("../assets/completoad-symbol-dark.svg")));
 
-    let toad = if on_dark { &ON_DARK } else { &ON_LIGHT };
-    const WIDTH: f32 = 190.;
+    let toad = match toad {
+        Toad::Light => &ON_LIGHT,
+        Toad::Dark => &ON_DARK,
+        Toad::Brand => &ON_BRAND,
+    };
     img(Arc::clone(toad))
         .flex_none()
-        .w(px(WIDTH))
-        .h(px(WIDTH * 744. / 828.))
+        .w(px(width))
+        .h(px(width * 744. / 828.))
 }
 
 fn drawing(source: &str) -> Arc<Image> {

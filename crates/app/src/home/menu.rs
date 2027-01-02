@@ -70,6 +70,33 @@ impl Home {
             current(matches!(self.screen, Screen::Shelf)),
             cx,
         );
+        let missing = self.pinned.missing();
+        let pinned = self
+            .menu_button(
+                Action::ShowPinned,
+                TextId::MenuPinned,
+                Icon::Pinned,
+                current(matches!(self.screen, Screen::Pinned)),
+                cx,
+            )
+            .when(missing > 0, |button| {
+                let count = missing;
+                let color = if matches!(self.screen, Screen::Pinned) {
+                    colors.on_brand
+                } else {
+                    dark().muted
+                };
+                button
+                    .aria_label(self.texts.get(TextId::MenuPinnedLeft { count }))
+                    .child(
+                        div()
+                            .ml_auto()
+                            .text_size(px(13.))
+                            .text_color(color)
+                            .font_weight(FontWeight::NORMAL)
+                            .child(self.texts.number(count)),
+                    )
+            });
         let settings = self.menu_button(
             Action::ShowSettings,
             TextId::MenuSettings,
@@ -98,6 +125,7 @@ impl Home {
             )
             .children(search)
             .child(shelf)
+            .child(pinned)
             .child(self.pinned_in_menu(cx))
             .children(notice.map(|notice| notice.flex_none()))
             .child(
