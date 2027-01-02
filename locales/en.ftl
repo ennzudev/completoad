@@ -37,9 +37,9 @@ menu-shelf = Shelf
 menu-settings = Settings
 # These two take the place of button-sync.
 menu-syncing = Syncing
+menu-connect-store = Connect a store
 # How far a sync of the whole library is, next to menu-syncing.
 menu-check-progress = { $done } of { $total }
-menu-connect-store = Connect a store
 
 ## Search, which opens above any screen that has the menu.
 
