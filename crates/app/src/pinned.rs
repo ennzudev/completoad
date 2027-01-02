@@ -82,10 +82,12 @@ fn id_of(game: &PinnedGame) -> GameId {
 enum Row {
     /// There is no game.
     Nothing,
-    /// The cover and the name, with the first achievements.
+    /// The cover and the name, with the first achievements. `has_more` says whether the button goes
+    /// after them, because there are no others.
     Game {
         game: usize,
         achievements: Range<usize>,
+        has_more: bool,
     },
     Achievements {
         game: usize,
@@ -249,13 +251,14 @@ impl PinnedView {
             rows.push(Row::Game {
                 game: index,
                 achievements: 0..beside,
+                has_more: count > FEW && beside == shown,
             });
             let rest = (beside..shown).step_by(columns);
             rows.extend(rest.map(|first| Row::Achievements {
                 game: index,
                 achievements: first..(first + columns).min(shown),
             }));
-            if count > FEW {
+            if count > FEW && beside < shown {
                 rows.push(Row::More { game: index });
             }
         }
@@ -359,13 +362,19 @@ impl PinnedView {
         match row {
             Row::More { .. } => vec![Stop::More(id)],
             _ => {
-                let cover = matches!(row, Row::Game { .. }).then(|| Stop::Game(id.clone()));
+                let (cover, more) = match row {
+                    Row::Game { has_more, .. } => (
+                        Some(Stop::Game(id.clone())),
+                        has_more.then(|| Stop::More(id.clone())),
+                    ),
+                    _ => (None, None),
+                };
                 let achievements = game.missing[row.achievements()].iter().flat_map(|one| {
                     let description = self.is_open(&id, one).then_some(Stop::Description);
                     let one = Stop::Achievement(id.clone(), one.store_id.clone());
                     [Some(one), description].into_iter().flatten()
                 });
-                cover.into_iter().chain(achievements).collect()
+                cover.into_iter().chain(achievements).chain(more).collect()
             }
         }
     }

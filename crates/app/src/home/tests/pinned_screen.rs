@@ -175,6 +175,29 @@ fn only_a_few_achievements_of_each_game_are_seen_at_first(cx: &mut TestAppContex
     assert_eq!(tiles(&mut app), 6 + 7 + 6 + 1);
 }
 
+/// In a wide window they take less space than the cover, which is at their left.
+#[gpui::test]
+fn the_button_that_shows_all_goes_right_after_the_achievements(cx: &mut TestAppContext) {
+    let mut app = open(cx, [19, 6].map(all_pending).to_vec());
+    for (width, is_beside_the_cover) in [(1_920., true), (960., false)] {
+        app.resize(width, 1_000.);
+        let last = app.bounds("pinned-1-005");
+        let button = app.bounds("pinned-more-1");
+        assert!(
+            button.top() - last.bottom() < px(12.),
+            "{width}: {button:?}"
+        );
+        let cover = app.bounds("pinned-1");
+        assert_eq!(
+            button.top() < cover.bottom(),
+            is_beside_the_cover,
+            "{width}"
+        );
+        // The space after it is the same one that the other game has.
+        assert!(app.bounds("pinned-2").top() > cover.bottom(), "{width}");
+    }
+}
+
 #[gpui::test]
 fn the_button_that_shows_all_keeps_the_focus_and_is_seen(cx: &mut TestAppContext) {
     let mut app = open(cx, vec![all_pending(2), all_pending(300), all_pending(2)]);

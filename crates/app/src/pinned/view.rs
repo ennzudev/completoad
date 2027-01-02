@@ -47,6 +47,8 @@ const BEFORE_ALL: f32 = 28.;
 const SMALLEST_COLUMN: f32 = 200.;
 const BETWEEN_COLUMNS: f32 = 14.;
 const BETWEEN_ROWS: f32 = 2.;
+/// The button that shows all the achievements, with the space before it.
+const MORE: f32 = 36.;
 const ICON: f32 = 44.;
 /// The space around an achievement. The background that it has with the cursor goes up to there.
 const AROUND: f32 = 7.;
@@ -188,11 +190,12 @@ impl PinnedView {
         });
         let achievements: f32 = rows.sum();
         let height = match row {
-            Row::Game { .. } => {
+            Row::Game { has_more, .. } => {
                 let note = if game.has_left { 26. } else { 0. };
-                (35. + note + achievements).max(COVER * 1.5)
+                let more = if *has_more { MORE } else { 0. };
+                (35. + note + achievements + more).max(COVER * 1.5)
             }
-            Row::More { .. } => 36.,
+            Row::More { .. } => MORE,
             _ => achievements,
         };
         height + if index == 0 { BEFORE_ALL } else { 0. } + self.space_after(index)
@@ -346,12 +349,11 @@ impl PinnedView {
         };
         let game = row.game().and_then(|game| self.pinned.games.get(game));
         let content = match (&row, game) {
-            (Row::Game { .. }, Some(game)) => self.game(game, &row, cx),
-            (Row::More { .. }, Some(game)) => div()
-                .pl(px(COVER + AFTER_COVER))
-                .pt(px(6.))
-                .flex()
-                .child(self.more(game, cx)),
+            (Row::Game { has_more, .. }, Some(game)) => {
+                let more = has_more.then(|| self.more(game, cx));
+                self.game(game, &row, more, cx)
+            }
+            (Row::More { .. }, Some(game)) => self.more(game, cx).ml(px(COVER + AFTER_COVER)),
             (_, Some(game)) => self
                 .achievements(game, &row, cx)
                 .ml(px(COVER + AFTER_COVER)),
@@ -406,7 +408,7 @@ impl PinnedView {
     }
 
     /// The cover and the name of a game, with its first achievements.
-    fn game(&self, game: &PinnedGame, row: &Row, cx: &Context<Self>) -> Div {
+    fn game(&self, game: &PinnedGame, row: &Row, more: Option<Div>, cx: &Context<Self>) -> Div {
         let colors = Colors::of(cx);
         let count = game.count();
         let missing = self.texts.get(if game.is_new {
@@ -444,7 +446,8 @@ impl PinnedView {
                     .min_w_0()
                     .child(title.mb(px(6.)))
                     .children(left)
-                    .child(self.achievements(game, row, cx).mt(px(4.))),
+                    .child(self.achievements(game, row, cx).mt(px(4.)))
+                    .children(more),
             )
     }
 
@@ -604,7 +607,7 @@ impl PinnedView {
     }
 
     /// The button that shows all the achievements of a game, or only a few.
-    fn more(&self, game: &PinnedGame, cx: &Context<Self>) -> Stateful<Div> {
+    fn more(&self, game: &PinnedGame, cx: &Context<Self>) -> Div {
         let id = id_of(game);
         let label = self.texts.get(if self.in_full.contains(&id) {
             TextId::PinnedShowLess
@@ -614,7 +617,7 @@ impl PinnedView {
             }
         });
         let selector = format!("pinned-more-{}", game.store_id);
-        link("more", &Colors::of(cx))
+        let button = link("more", &Colors::of(cx))
             .debug_selector(|| selector)
             .aria_label(label.clone())
             .when_some(
@@ -623,7 +626,8 @@ impl PinnedView {
             )
             .py(px(4.))
             .on_click(cx.listener(move |view, _, _, cx| view.show_all(id.clone(), cx)))
-            .child(label)
+            .child(label);
+        div().pt(px(6.)).flex().child(button)
     }
 }
 
