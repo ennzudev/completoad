@@ -630,10 +630,12 @@ fn what_the_person_sees_stays_when_the_menu_changes(cx: &mut TestAppContext) {
             let now = places(&mut app);
             app.press(SWITCH);
             let after = places(&mut app);
+            // With other columns, its row can begin above, where some of it is hidden.
             let (first, _) = before[0];
+            let at = app.cx.debug_bounds(first);
             assert!(
-                after.iter().any(|(one, _)| *one == first),
-                "{screen}: {first} {after:?}"
+                at.is_some_and(|at| at.bottom() > px(0.) && at.top() < px(640.)),
+                "{screen}: {first} {at:?}"
             );
             assert_ne!(columns(&now), columns(&after), "{screen}");
         }
