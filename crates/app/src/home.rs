@@ -513,7 +513,9 @@ impl Home {
         }
         let handle = match &self.screen {
             Screen::Game(detail) => Some(detail.focus_handle(cx)),
-            Screen::Pinned => (self.pinned_screen).update(cx, |pinned, _| pinned.next_focus()),
+            Screen::Pinned => {
+                (self.pinned_screen).update(cx, |pinned, _| pinned.next_focus(window))
+            }
             _ => None,
         };
         let handle = handle.unwrap_or_else(|| self.focus_handle.clone());

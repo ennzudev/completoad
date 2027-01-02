@@ -65,7 +65,7 @@ pub struct PinnedView {
     handles: HashMap<Stop, FocusHandle>,
     /// What has the focus. The list always draws its row, so the keyboard reaches it.
     focused: Option<Stop>,
-    /// What took the place of something that had the focus and is not here anymore.
+    /// What took the place of `focused`, if it is not here anymore.
     next: Option<Stop>,
     edges: Edges,
 }
@@ -182,9 +182,13 @@ impl PinnedView {
     /// it, or before it if there was nothing else.
     fn find_next(&mut self, before: &[(Stop, usize)]) {
         let now: HashSet<Stop> = self.stops().into_iter().map(|(stop, _)| stop).collect();
-        let focused = self.focused.as_ref().filter(|stop| !now.contains(stop));
-        let Some(place) = focused.and_then(|one| before.iter().position(|(stop, _)| stop == one))
-        else {
+        let next = self.next.take();
+        let Some(focused) = self.focused.as_ref().filter(|stop| !now.contains(stop)) else {
+            return;
+        };
+        // If it was already gone, what took its place can leave too.
+        let gone = next.as_ref().unwrap_or(focused);
+        let Some(place) = before.iter().position(|(stop, _)| stop == gone) else {
             return;
         };
         let (before, after) = before.split_at(place);
@@ -197,8 +201,12 @@ impl PinnedView {
     }
 
     /// What gets the focus when it is lost, if there is something in its place.
-    pub fn next_focus(&mut self) -> Option<FocusHandle> {
-        self.handles.get(&self.next.take()?).cloned()
+    pub fn next_focus(&mut self, window: &Window) -> Option<FocusHandle> {
+        let next = self.next.take()?;
+        // Since the screen was last drawn, the focus may have gone somewhere else.
+        let lost = self.handles.get(self.focused.as_ref()?)?;
+        let next = self.handles.get(&next)?;
+        lost.is_focused(window).then(|| next.clone())
     }
 
     /// Gives the focus to a game without moving the list. It does nothing if it is not here.
@@ -318,6 +326,7 @@ impl PinnedView {
             return;
         }
         self.focused = focused;
+        self.next = None;
         let row = self.focused.as_ref().and_then(|stop| self.row_of(stop));
         self.estimate(row);
     }

@@ -2,9 +2,11 @@
 //! are made up.
 
 use completoad_core::library::Achievement;
-use gpui::{px, size};
+use gpui::{MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, px, size};
 
 use super::{
+    alone::{LIST, OFFLINE},
+    closed_menu::SWITCH,
     game::{achievement, unlocked},
     pinned::{finish, with_pinned},
     *,
@@ -77,6 +79,30 @@ impl App {
         self.cx.run_until_parked_with_frame();
         let bounds = self.cx.debug_bounds(selector);
         bounds.map(|bounds| f32::from(bounds.top()))
+    }
+
+    /// It presses a button and lets go of it at once, before the window is drawn again.
+    fn press_with_a_screen_reader(&mut self, button: &'static str) {
+        let position = self.bounds(button).center();
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        self.cx.update(|window, cx| {
+            let down = MouseDownEvent {
+                button,
+                position,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            };
+            let up = MouseUpEvent {
+                button,
+                position,
+                modifiers,
+                click_count: 1,
+            };
+            window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            window.dispatch_event(PlatformInput::MouseUp(up), cx);
+        });
+        self.cx.run_until_parked_with_frame();
     }
 
     /// All of the row with the focus is between the start and the end of the list.
@@ -425,6 +451,87 @@ fn when_the_last_game_is_completed_the_keyboard_still_works(cx: &mut TestAppCont
     finish(&mut app, &mut library, 1, &[unlocked("000")]);
     assert_eq!(app.title(), "0 pinned games");
     assert_eq!(app.focused().as_deref(), Some("Go to the Shelf"));
+}
+
+/// The screen remembers what had the focus when it was last drawn, and by now it is somewhere else.
+#[gpui::test]
+fn the_focus_does_not_go_to_another_game_when_nobody_was_in_the_screen(cx: &mut TestAppContext) {
+    for is_unpinned in [true, false] {
+        for menu_is_open in [true, false] {
+            let case = format!("unpinned: {is_unpinned}, open menu: {menu_is_open}");
+            let mut app = open(cx, vec![all_pending(1), all_pending(2)]);
+            app.steam.fail(LIST, Failure::Offline);
+            if is_unpinned {
+                app.click("pinned-1");
+                app.click("pin");
+                app.click("back");
+            } else {
+                app.click("pinned-1-000");
+                app.press_with_a_screen_reader("menu-shelf");
+                let mut library = app.start_sync();
+                finish(&mut app, &mut library, 1, &[unlocked("000")]);
+                app.home.update(&mut app.cx, |home, _| {
+                    home.syncing = None;
+                    home.library = Some(library);
+                });
+                app.click("menu-pinned");
+            }
+            assert_eq!(app.title(), "2 achievements to finish 1 game", "{case}");
+
+            if !menu_is_open {
+                // The icon keeps the focus while the sync works.
+                app.press(SWITCH);
+                app.click("menu-sync");
+                app.press(SWITCH);
+            }
+            app.click("menu-sync");
+            app.sees(&[OFFLINE]);
+            assert_eq!(app.focused(), None, "{case}");
+            app.press("enter");
+            assert_eq!(app.title(), "2 achievements to finish 1 game", "{case}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_game_that_left_before_does_not_say_what_goes_next(cx: &mut TestAppContext) {
+    let mut app = open(cx, (1..=4).map(all_pending).collect());
+    app.click("pinned-1");
+    app.click("pin");
+    app.click("back");
+    app.click("pinned-3-000");
+    let mut library = app.start_sync();
+    finish(&mut app, &mut library, 3, &[unlocked("000")]);
+    assert_eq!(app.title(), "6 achievements to finish 2 games");
+    assert_eq!(app.focused().as_deref(), Some("Open Game 4"));
+}
+
+/// A sync can end with several games before the window is drawn again.
+#[gpui::test]
+fn what_takes_the_place_of_a_game_is_still_there(cx: &mut TestAppContext) {
+    let unpin = |home: &mut Home, library: &mut Library, game, cx: &mut Context<Home>| {
+        library.unpin(Store::Steam, game).unwrap();
+        home.set_pinned(Pinned::read(library).unwrap(), cx);
+    };
+    let mut app = open(cx, (1..=4).map(all_pending).collect());
+    let mut library = app.other_library();
+    app.click("pinned-1-000");
+    app.home.update(&mut app.cx, |home, cx| {
+        unpin(home, &mut library, "1", cx);
+        unpin(home, &mut library, "2", cx);
+    });
+    app.cx.run_until_parked_with_frame();
+    assert_eq!(app.focused().as_deref(), Some("Open Game 3"));
+
+    // Whoever had it was not in the game anymore.
+    app.home.update_in(&mut app.cx, |home, window, cx| {
+        unpin(home, &mut library, "3", cx);
+        window.focus(&home.focus_handle, cx);
+        home.recover_focus(window, cx);
+    });
+    app.cx.run_until_parked_with_frame();
+    assert_eq!(app.title(), "4 achievements to finish 1 game");
+    assert_eq!(app.focused(), None);
 }
 
 #[gpui::test]
